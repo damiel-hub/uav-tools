@@ -10,6 +10,8 @@ const ICONS = { // drawn on 24 x 24
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', all: '<rect x="3.5" y="3.5" width="17" height="17" rx="2" stroke-dasharray="3.2 3"/><path d="M8 15.5l2-7 6 1.5 .5 5z"/>', target: '<circle cx="12" cy="12" r="6.5"/><path d="M12 2.5v4.6M12 16.9v4.6M2.5 12h4.6M16.9 12h4.6"/>',
   undo: '<path d="M8.5 5L4 9.5 8.5 14"/><path d="M4 9.5h10a5.5 5.5 0 0 1 0 11h-3"/>', side: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M9.5 4.5v15M6 8.5h.6M6 11.5h.6"/>', more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/>', copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>',
   layers: '<path d="M12 3.5l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5M3 16.5l9 5 9-5"/>', up: '<path d="M6 14.5l6-6 6 6"/>', down: '<path d="M6 9.5l6 6 6-6"/>',
+  north: '<path d="M12 3l4.2 9H7.8z" fill="#c0151b" stroke="#c0151b"/><path d="M12 21l4.2-9H7.8z" fill="#a9afb6" stroke="#a9afb6"/>',
+  ahead: '<path d="M12 9.5l4.6 11.2L12 18l-4.6 2.7z"/><path d="M5 8.5a8.6 8.6 0 0 1 14 0"/><path d="M12 2.4v2"/>',
   me: '<path d="M20.5 3.5L3.5 10.6l7 2.9 2.9 7z"/>', wide: '<path d="M7 14l5 5 5-5M7 10l5-5 5 5"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
 const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -22,6 +24,8 @@ const page = {
   grab: null,      // return true on press to take over the drag; then drag() and drop() are called and the map stays put
   drag() {}, drop() {}, hover() {},
   moved() {},      // the map was moved somewhere else
+  turns: false,    // two fingers can turn the map; twisted() is called when they start to
+  twisted() {},
   base: null,      // draws what lies under the blocks, when the app has its own list of layers
   value: () => '', // what else to say about the place under the mouse, as HTML
   solid: null,     // the 3D view while it is open: look(box), zoom(k), pixels(a, b). It then has the mouse as well
@@ -91,10 +95,13 @@ function adopt(lon, lat) { if (!anchor && !G && !blocks.length && !points.length
 
 // ---------- map ----------
 
-const canvas = $('map'), ctx = canvas.getContext('2d'), view = { x: 0, y: 0, s: 0.1 }; // centre, and canvas pixels per metre
+const canvas = $('map'), ctx = canvas.getContext('2d'), view = { x: 0, y: 0, s: 0.1, r: 0 }; // centre, canvas pixels per metre, and how far the map is turned clockwise
 const sx = x => canvas.width / 2 + (x - view.x) * view.s, sy = y => canvas.height / 2 - (y - view.y) * view.s;
+const scr = ([x, y]) => { const u = (x - view.x) * view.s, v = (view.y - y) * view.s, c = Math.cos(view.r), s = Math.sin(view.r); return [canvas.width / 2 + u * c - v * s, canvas.height / 2 + u * s + v * c]; }; // sx and sy for a map that is turned
+const unscr = (px, py) => { const a = px - canvas.width / 2, b = py - canvas.height / 2, c = Math.cos(view.r), s = Math.sin(view.r); return [view.x + (a * c + b * s) / view.s, view.y - (b * c - a * s) / view.s]; };
+function turned2d(paint) { ctx.save(); ctx.translate(canvas.width / 2, canvas.height / 2); ctx.rotate(view.r); ctx.translate(-canvas.width / 2, -canvas.height / 2); paint(); ctx.restore(); } // pictures are laid out with sx and sy and turned as a whole
 const dpr = () => Math.min(2, devicePixelRatio || 1);
-const world = e => { const b = canvas.getBoundingClientRect(), k = canvas.width / b.width; return [view.x + ((e.clientX - b.left) * k - canvas.width / 2) / view.s, view.y - ((e.clientY - b.top) * k - canvas.height / 2) / view.s]; };
+const world = e => { const b = canvas.getBoundingClientRect(), k = canvas.width / b.width; return unscr((e.clientX - b.left) * k, (e.clientY - b.top) * k); };
 const pixels = (a, b) => page.solid ? page.solid.pixels(a, b) : Math.hypot(a[0] - b[0], a[1] - b[1]) * view.s / dpr(); // apart on screen, in CSS pixels
 const extent = () => { const list = [G && [G.x0, G.y1 - G.h * G.cell, G.x0 + G.w * G.cell, G.y1], photos && [photos.all[0], photos.all[1] - photos.all[3], photos.all[0] + photos.all[2], photos.all[1]], ...blocks.map(b => b.box), ...points.map(p => [...p.at, ...p.at])].filter(Boolean); return list.length ? join(list) : null; };
 const inMap = ([x, y]) => { const e = extent(); return !!e && x > e[0] - 500 && x < e[2] + 500 && y > e[1] - 500 && y < e[3] + 500; };
@@ -103,11 +110,12 @@ const shade = document.createElement('canvas'), pen = shade.getContext('2d');
 let shadeOf = '';
 function hillshade(blank) { // blank: the colour where there is no terrain; 0 lets the layer below show
   if (!G) { ctx.fillStyle = '#dfe2e4'; return ctx.fillRect(0, 0, canvas.width, canvas.height); }
-  const q = dpr() > 1 ? 2 : 1, W = Math.ceil(canvas.width / q), H = Math.ceil(canvas.height / q), key = [view.x, view.y, view.s, W, H, G.w, G.x0, blank].join(); // half resolution on phones keeps dragging smooth
-  if (key === shadeOf) return ctx.drawImage(shade, 0, 0, W * q, H * q); // nothing moved: save the battery
+  const D = Math.hypot(canvas.width, canvas.height), wide = view.r ? D : canvas.width, high = view.r ? D : canvas.height, put = q => turned2d(() => ctx.drawImage(shade, (canvas.width - wide) / 2, (canvas.height - high) / 2, W * q, H * q)); // turned: a square that reaches into every corner, so spinning alone needs no new picture
+  const q = dpr() > 1 ? view.r && fingers.size > 1 ? 4 : 2 : 1, W = Math.ceil(wide / q), H = Math.ceil(high / q), key = [view.x, view.y, view.s, W, H, G.w, G.x0, blank].join(); // half resolution on phones keeps dragging smooth
+  if (key === shadeOf) return put(q); // nothing moved: save the battery
   shadeOf = key; shade.width = W; shade.height = H;
-  pen.putImageData(relief(W, H, view.x - canvas.width / 2 / view.s, view.y + canvas.height / 2 / view.s, q / view.s, blank), 0, 0);
-  ctx.drawImage(shade, 0, 0, W * q, H * q);
+  pen.putImageData(relief(W, H, view.x - wide / 2 / view.s, view.y + high / 2 / view.s, q / view.s, blank), 0, 0);
+  put(q);
 }
 function relief(W, H, left, top, m, blank = 0xffe4e2df) { // the terrain with light from the north-west, as a picture of W x H pixels of m metres
   const img = new ImageData(W, H), px = new Uint32Array(img.data.buffer), { z, src, w, h, cell } = G, add = G.dems.map(d => Math.round(d.add / G.step)), rough = G.dems.map(d => d.res >= 10);
@@ -135,9 +143,9 @@ function picture(data) {
 }
 function drawPhotos() { // coarse first, fine on top: while the fine one loads, the coarse one shows
   if (!photos || !showPhoto) return;
-  const [a, d] = [view.x - canvas.width / 2 / view.s, view.y + canvas.height / 2 / view.s], [c, b] = [view.x * 2 - a, view.y * 2 - d];
+  const ends = [[0, 0], [canvas.width, 0], [0, canvas.height], [canvas.width, canvas.height]].map(p => unscr(...p)), [a, c] = [Math.min(...ends.map(p => p[0])), Math.max(...ends.map(p => p[0]))], [b, d] = [Math.min(...ends.map(p => p[1])), Math.max(...ends.map(p => p[1]))];
   const need = [...(photos.all?.[4] ? [photos.all] : []), ...photos.levels.filter(l => view.s >= 0.375 / l.res).flatMap(({ size: s, tiles }) => tiles.filter(([x, y]) => x < c && x + s > a && y > b && y - s < d).map(([x, y, t]) => [x, y, s, s, t]))];
-  for (const [x, y, w, h, data] of need) { const img = picture(data); if (img) ctx.drawImage(img, sx(x), sy(y), w * view.s + 0.6, h * view.s + 0.6); }
+  turned2d(() => { for (const [x, y, w, h, data] of need) { const img = picture(data); if (img) ctx.drawImage(img, sx(x), sy(y), w * view.s + 0.6, h * view.s + 0.6); } });
   for (const [data, p] of unpacked) { if (unpacked.size <= Math.max(24, need.length)) break; p.img?.close(); unpacked.delete(data); }
 }
 
@@ -151,7 +159,7 @@ function label(s, x, y, size = 13, align = 'center') {
   ctx.lineWidth = 4 * dpr(); ctx.strokeStyle = '#fff'; ctx.strokeText(s, x, y); ctx.fillStyle = '#111'; ctx.fillText(s, x, y);
   const w = ctx.measureText(s).width, from = align === 'center' ? x - w / 2 : x; taken.push([from, y - size * dpr(), from + w, y + 3 * dpr()]);
 }
-const spot = ([x, y], ...look) => dot(sx(x), sy(y), ...look);
+const spot = (at, ...look) => dot(...scr(at), ...look);
 function dot(x, y, radius, fill, edge = '#fff', width = 2.5) {
   ctx.beginPath(); ctx.arc(x, y, radius * dpr(), 0, 7);
   if (fill) { ctx.fillStyle = fill; ctx.fill(); }
@@ -159,7 +167,7 @@ function dot(x, y, radius, fill, edge = '#fff', width = 2.5) {
 }
 function dashed(a, b, wide = 2.5) {
   const u = dpr();
-  ctx.beginPath(); ctx.moveTo(sx(a[0]), sy(a[1])); ctx.lineTo(sx(b[0]), sy(b[1])); ctx.setLineDash([8 * u, 6 * u]);
+  ctx.beginPath(); ctx.moveTo(...scr(a)); ctx.lineTo(...scr(b)); ctx.setLineDash([8 * u, 6 * u]);
   for (const [w, c] of [[wide * 2, 'rgba(255,255,255,.8)'], [wide, '#111']]) { ctx.lineWidth = w * u; ctx.strokeStyle = c; ctx.stroke(); }
   ctx.setLineDash([]);
 }
@@ -167,11 +175,11 @@ function drawBlocks(strong) { // the strong ones are drawn last, so nothing cove
   const u = dpr(), bold = b => strong.includes(b);
   for (const b of [...blocks].sort((a, c) => bold(a) - bold(c))) {
     ctx.beginPath();
-    for (const ring of b.polys.flat()) ring.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)));
+    for (const ring of b.polys.flat()) ring.forEach((p, i) => i ? ctx.lineTo(...scr(p)) : ctx.moveTo(...scr(p)));
     ctx.lineJoin = 'round'; ctx.lineWidth = (bold(b) ? 6 : 4) * u; ctx.strokeStyle = '#fff'; ctx.stroke();
     ctx.lineWidth = (bold(b) ? 3.5 : 1.8) * u; ctx.strokeStyle = '#0b4f94'; ctx.stroke();
   }
-  for (const b of blocks) if (bold(b) || (b.box[2] - b.box[0]) * view.s > 60 * u) label(b.name, sx((b.box[0] + b.box[2]) / 2), sy(b.box[3]) - 7 * u, bold(b) ? 15 : 13);
+  for (const b of blocks) if (bold(b) || (b.box[2] - b.box[0]) * view.s > 60 * u) { const p = b.polys.flat(2).map(scr), xs = p.map(q => q[0]); label(b.name, (Math.min(...xs) + Math.max(...xs)) / 2, Math.min(...p.map(q => q[1])) - 7 * u, bold(b) ? 15 : 13); }
 }
 function takeoffs() { // planned takeoff points, each with the blocks that use it: [{at, list}]
   const out = [];
@@ -182,13 +190,13 @@ const nameList = list => list.length > 3 ? `${list.slice(0, 2).map(b => b.name).
 const takeoffName = s => `Takeoff ${s.list.length === blocks.length && s.list.length > 1 ? 'for all' : nameList(s.list)}`;
 function drawPoints(target, all) { // all: with their names, as far as there is room
   const u = dpr();
-  for (const p of points) { spot(p.at, p === target ? 8 : 5, p.start ? '#111' : '#ffe14d', p.start ? '#fff' : '#111', p === target ? 3 : 1.5); if (p === target || view.s > 0.18 * u || all && !taken.some(t => t[0] < sx(p.at[0]) + 40 * u && t[2] > sx(p.at[0]) + 6 * u && t[1] < sy(p.at[1]) && t[3] > sy(p.at[1]) - 16 * u)) label(p.name, sx(p.at[0]) + 9 * u, sy(p.at[1]) - 6 * u, p === target ? 15 : 13, 'left'); }
+  for (const p of points) { const [X, Y] = scr(p.at); spot(p.at, p === target ? 8 : 5, p.start ? '#111' : '#ffe14d', p.start ? '#fff' : '#111', p === target ? 3 : 1.5); if (p === target || view.s > 0.18 * u || all && !taken.some(t => t[0] < X + 40 * u && t[2] > X + 6 * u && t[1] < Y && t[3] > Y - 16 * u)) label(p.name, X + 9 * u, Y - 6 * u, p === target ? 15 : 13, 'left'); }
 }
-function drawConv(named = true) { if (conv && !$('p-conv').hidden) { spot(conv.at, 7, '#fff', '#111'); if (named) label(conv.name || 'This position', sx(conv.at[0]), sy(conv.at[1]) - 13 * dpr()); } }
+function drawConv(named = true) { if (conv && !$('p-conv').hidden) { spot(conv.at, 7, '#fff', '#111'); if (named) { const [x, y] = scr(conv.at); label(conv.name || 'This position', x, y - 13 * dpr()); } } }
 function drawScale() { // north is up
   const u = dpr(), nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].filter(m => m * view.s < 110 * u).pop() || 5, x = 14 * u, y = canvas.height - ($('readout').offsetHeight + 24) * u;
   for (const [w, c] of [[6, '#fff'], [3, '#111']]) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + nice * view.s, y); ctx.lineWidth = w * u; ctx.strokeStyle = c; ctx.stroke(); }
-  label(`${nice >= 1000 ? `${nice / 1000} km` : `${nice} m`}   ↑ N`, x, y - 7 * u, 13, 'left');
+  label(`${nice >= 1000 ? `${nice / 1000} km` : `${nice} m`}${view.r ? '' : '   ↑ N'}`, x, y - 7 * u, 13, 'left');
 }
 
 let headroom = 34; // height at the top of the map that is covered by boxes; kept clear when zooming to something
@@ -196,8 +204,9 @@ function fitBox([a, b, c, d]) {
   if (page.solid) return page.solid.look([a, b, c, d]);
   page.moved();
   const u = dpr(), left = 26 * u, right = 112 * u, top = headroom * u, bottom = 66 * u, w = Math.max(40, canvas.width - left - right), h = Math.max(40, canvas.height - top - bottom);
-  view.s = Math.min(4 * u, w / Math.max(60, c - a), h / Math.max(60, d - b));
-  view.x = (a + c) / 2 + (right - left) / 2 / view.s; view.y = (b + d) / 2 + (top - bottom) / 2 / view.s;
+  const C = Math.cos(view.r), S = Math.sin(view.r), across = (c - a) * Math.abs(C) + (d - b) * Math.abs(S), along = (c - a) * Math.abs(S) + (d - b) * Math.abs(C), ox = (right - left) / 2, oy = (bottom - top) / 2; // the size of the box as it lies on the screen
+  view.s = Math.min(4 * u, w / Math.max(60, across), h / Math.max(60, along));
+  view.x = (a + c) / 2 + (ox * C + oy * S) / view.s; view.y = (b + d) / 2 - (oy * C - ox * S) / view.s;
   draw();
 }
 function fit(list) { // without a list: every block and point, or else all data
@@ -210,6 +219,17 @@ function zoom(k, at) {
   view.x = x + (view.x - x) * f; view.y = y + (view.y - y) * f; view.s = s;
   draw();
 }
+
+function spin(by, px = canvas.width / 2, py = canvas.height / 2) { // turns the map around a place on the screen, which stays where it is
+  const at = unscr(px, py); view.r = Math.atan2(Math.sin(view.r + by), Math.cos(view.r + by)); if (Math.abs(view.r) < 1e-4) view.r = 0;
+  const now = unscr(px, py); view.x += at[0] - now[0]; view.y += at[1] - now[1]; draw();
+}
+let spinning = 0;
+function turnTo(r) { // gently, the short way round
+  cancelAnimationFrame(spinning); const from = view.r, by = Math.atan2(Math.sin(r - from), Math.cos(r - from)), t0 = performance.now();
+  const step = t => { const k = Math.min(1, Math.max(0, (t - t0) / 220)); spin(from + by * k * (2 - k) - view.r); if (k < 1) spinning = requestAnimationFrame(step); else { view.r = Math.abs(r) < 1e-4 ? 0 : r; draw(); } }; spinning = requestAnimationFrame(step);
+}
+let twist = null; // of two fingers: how far they have turned so far, and whether the map follows them yet
 
 let inDegrees = false, lastAt = null; // the box with the place under the mouse: in the map's metres, or WGS84. A click on it changes that
 try { inDegrees = localStorage.getItem('uav-readout') === 'wgs84'; } catch { /* private window */ }
@@ -233,7 +253,7 @@ canvas.addEventListener('pointerdown', e => {
   if (e.button || page.solid) return;
   canvas.setPointerCapture(e.pointerId);
   if (!fingers.size) { moved = 0; held = !!page.grab?.(world(e)); }
-  fingers.set(e.pointerId, e);
+  fingers.set(e.pointerId, e); twist = { sum: 0, on: false }; cancelAnimationFrame(spinning);
 });
 canvas.addEventListener('pointermove', e => {
   const old = fingers.get(e.pointerId);
@@ -242,13 +262,24 @@ canvas.addEventListener('pointermove', e => {
   if (held) page.drag(world(e));
   else if (fingers.size === 2) {
     const other = [...fingers.values()].find(f => f.pointerId !== e.pointerId), dist = f => Math.hypot(f.clientX - other.clientX, f.clientY - other.clientY);
-    zoom(dist(e) / Math.max(1, dist(old)), page.pivot?.() || world({ clientX: (e.clientX + other.clientX) / 2, clientY: (e.clientY + other.clientY) / 2 }));
-  } else if (moved > 6) { const k = canvas.width / canvas.clientWidth / view.s; page.moved(); view.x -= (e.clientX - old.clientX) * k; view.y += (e.clientY - old.clientY) * k; draw(); }
+    const middle = f => ({ clientX: (f.clientX + other.clientX) / 2, clientY: (f.clientY + other.clientY) / 2 }), own = page.pivot?.(), under = own || world(middle(old));
+    zoom(dist(e) / Math.max(1, dist(old)), under);
+    if (page.turns && dist(e) > 40) {
+      const angle = f => Math.atan2(f.clientY - other.clientY, f.clientX - other.clientX), by = Math.atan2(Math.sin(angle(e) - angle(old)), Math.cos(angle(e) - angle(old)));
+      twist.sum += by;
+      if (twist.on) view.r = Math.atan2(Math.sin(view.r + by), Math.cos(view.r + by)); else if (Math.abs(twist.sum) > 0.17) { twist.on = true; page.twisted(); } // 10 degrees first, or every zoom would tilt the map
+    }
+    if (!own) { const now = world(middle(e)); view.x += under[0] - now[0]; view.y += under[1] - now[1]; } // the place between the fingers goes with them
+    draw();
+  } else if (moved > 6) { const k = canvas.width / canvas.clientWidth / view.s; const a = (e.clientX - old.clientX) * k, b = (e.clientY - old.clientY) * k, c = Math.cos(view.r), s = Math.sin(view.r); page.moved(); view.x -= a * c + b * s; view.y += b * c - a * s; draw(); }
   moved += Math.hypot(e.clientX - old.clientX, e.clientY - old.clientY);
   fingers.set(e.pointerId, e);
 });
 for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => {
-  if (!fingers.delete(e.pointerId) || fingers.size) return;
+  if (!fingers.delete(e.pointerId)) return;
+  if (view.r) { if (twist?.on && Math.abs(view.r) < 0.13) turnTo(0); else draw(); } // nearly north: north. And the terrain in full detail again
+  if (twist) twist.on = false;
+  if (fingers.size) return;
   if (held) { held = false; page.drop(moved > 2 && type === 'pointerup'); } else if (type === 'pointerup' && moved <= 6) tap(world(e));
 });
 canvas.addEventListener('wheel', e => { e.preventDefault(); if (!page.solid) zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), world(e)); }, { passive: false });

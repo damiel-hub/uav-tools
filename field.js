@@ -27,8 +27,11 @@ const phoneEh = () => me.alt === null ? null : me.alt + (seaLevel ? geoidAt(...m
 let compass = false, asked = false, turned = false; // turned: the compass has given a direction
 function face(h) { // a little smoothing, the short way round
   heading = heading === null ? h : (heading + (((h - heading) % 360 + 540) % 360 - 180) * 0.35 + 360) % 360;
+  if (headUp && me) { view.r = -heading * RAD; [view.x, view.y] = me.at; }
   draw(); turnDial();
 }
+let headUp = false;               // the map turns with the phone, so what lies ahead is at the top
+function setHeadUp(on) { headUp = on; $('gps').innerHTML = icon(on ? 'ahead' : 'me'); $('gps').setAttribute('aria-label', on ? 'The map turns with the phone. Tap for north at the top' : 'My location'); }
 function facing(e) { // where the phone points, flat in the hand as well as held upright: its top edge and its back taken together
   if (Number.isFinite(e.webkitCompassHeading)) return e.webkitCompassAccuracy < 0 ? null : e.webkitCompassHeading;
   if (!e.absolute || e.alpha === null) return null;
@@ -81,7 +84,7 @@ function startGps() {
 }
 let wanted = false;               // the location button was pressed, so the map goes there even when it is far from the blocks
 function toMe() { if (!me) return false; follow = true; view.s = Math.max(view.s, canvas.width / 500); [view.x, view.y] = me.at; draw(); return true; } // the map around the phone
-function stopGps() { if (watchId !== null) navigator.geolocation.clearWatch(watchId); watchId = null; me = null; follow = false; heading = null; recent = []; draw(); }
+function stopGps() { if (headUp) { setHeadUp(false); turnTo(0); } if (watchId !== null) navigator.geolocation.clearWatch(watchId); watchId = null; me = null; follow = false; heading = null; recent = []; draw(); }
 
 // ---------- heights and controller ----------
 
@@ -160,7 +163,9 @@ page.tap = (at, near) => {
   if (!$('p-here').hidden) spotAt = at;
   show(); draw();
 };
-page.moved = () => { follow = false; $('gps').setAttribute('aria-pressed', false); };
+page.turns = true;
+page.twisted = () => { if (headUp) setHeadUp(false); };
+page.moved = () => { follow = false; if (headUp) setHeadUp(false); $('gps').setAttribute('aria-pressed', false); };
 page.pivot = () => follow ? me.at : null;
 page.paint = u => {
   const inside = me ? blocks.filter(b => contains(b, me.at)) : [];
@@ -168,11 +173,11 @@ page.paint = u => {
   drawBlocks(picked ? [...inside, picked] : inside);
   if (me && target) dashed(me.at, target.at);
   const shown = !$('p-conv').hidden && points.includes(conv); drawPoints(shown ? conv : target); drawConv(!shown);
-  if (spotAt) { spot(spotAt, 7, '#fff', '#111'); label('Here', sx(spotAt[0]), sy(spotAt[1]) - 13 * u); }
+  if (spotAt) { spot(spotAt, 7, '#fff', '#111'); const [x, y] = scr(spotAt); label('Here', x, y - 13 * u); }
   if (me) {
     spot(me.at, me.acc * view.s / u, 'rgba(26,115,232,.18)', 'rgba(26,115,232,.6)', 1);
     if (heading !== null) { // the blue beam is where the phone points, fading out
-      const [x, y] = [sx(me.at[0]), sy(me.at[1])], a = (heading - 90) * RAD, R = 64 * u, g = ctx.createRadialGradient(x, y, 6 * u, x, y, R);
+      const [x, y] = scr(me.at), a = (heading - 90) * RAD + view.r, R = 64 * u, g = ctx.createRadialGradient(x, y, 6 * u, x, y, R);
       g.addColorStop(0, 'rgba(26,115,232,.85)'); g.addColorStop(1, 'rgba(26,115,232,0)');
       ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, R, a - 0.52, a + 0.52); ctx.closePath(); ctx.fillStyle = g; ctx.fill();
       ctx.beginPath(); for (const [d, w] of [[19, 0], [11, 0.55], [11, -0.55]]) ctx.lineTo(x + Math.cos(a + w) * d * u, y + Math.sin(a + w) * d * u); // and a small tip on the dot, to be seen on any ground
@@ -181,6 +186,7 @@ page.paint = u => {
     spot(me.at, 8, '#1a73e8', '#fff', 3);
   }
   if (extent()) drawScale();
+  $('north').hidden = !view.r; if (view.r) $('north').firstElementChild.style.transform = `rotate(${view.r}rad)`;
 };
 
 // ---------- layers ----------
@@ -209,9 +215,9 @@ function tile(url, fetchIt) {
   return null;
 }
 function drawSatellite() {
-  const W = canvas.width, H = canvas.height, at = (px, py) => proj.toLonLat(view.x + (px - W / 2) / view.s, view.y - (py - H / 2) / view.s), [lon, lat] = at(W / 2, H / 2), src = SOURCES.find(s => s.in(lon, lat));
+  const W = canvas.width, H = canvas.height, at = (px, py) => proj.toLonLat(...unscr(px, py)), [lon, lat] = at(W / 2, H / 2), src = SOURCES.find(s => s.in(lon, lat));
   const z = Math.max(3, Math.min(src.max, Math.round(Math.log2(156543.034 * Math.cos(lat * RAD) * view.s) - 0.3))), n = 2 ** z;
-  const X = l => (l + 180) / 360 * n, Y = l => (1 - Math.asinh(Math.tan(l * RAD)) / Math.PI) / 2 * n, L = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) / RAD, corner = (x, y) => { const p = proj.fromLonLat(x / n * 360 - 180, L(y)); return [sx(p[0]), sy(p[1])]; };
+  const X = l => (l + 180) / 360 * n, Y = l => (1 - Math.asinh(Math.tan(l * RAD)) / Math.PI) / 2 * n, L = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) / RAD, corner = (x, y) => { return scr(proj.fromLonLat(x / n * 360 - 180, L(y))); };
   const c = [at(0, 0), at(W, 0), at(0, H), at(W, H)], xs = c.map(p => X(p[0])), ys = c.map(p => Y(p[1])), x0 = Math.floor(Math.min(...xs)), x1 = Math.floor(Math.max(...xs)), y0 = Math.max(0, Math.floor(Math.min(...ys))), y1 = Math.min(n - 1, Math.floor(Math.max(...ys)));
   if (!Number.isFinite(x0 + x1 + y0 + y1) || (x1 - x0 + 1) * (y1 - y0 + 1) > 150) return;
   let any = false;
@@ -233,6 +239,7 @@ page.base = () => {
   for (const [k, on] of [...layers].reverse()) if (on && has(k)) { if (k === 'dem') hillshade(0); else if (k === 'photo') drawPhotos(); else credit = drawSatellite() || ''; }
   ctx.imageSmoothingEnabled = false; $('credit').hidden = !credit; $('credit').textContent = credit;
 };
+$('north').addEventListener('click', () => { if (headUp) setHeadUp(false); turnTo(0); });
 $('laybtn').addEventListener('click', () => openLayers($('layers').hidden));
 $('layers').addEventListener('change', e => { const l = layers.find(([k]) => k === e.target.dataset.lay); if (l) { l[1] = e.target.checked; layersChanged(); } });
 $('layers').addEventListener('click', e => { const b = e.target.closest('[data-up]'); if (!b) return; const i = +b.dataset.up; [layers[i - 1], layers[i]] = [layers[i], layers[i - 1]]; layersChanged(); });
@@ -331,8 +338,11 @@ $('target').addEventListener('click', e => { if (e.target.closest('[data-dial]')
 $('where').addEventListener('click', e => { if ('stop' in e.target.dataset) { stopGps(); show(); } });
 $('here').addEventListener('click', e => { if ('mine' in e.target.dataset) { spotAt = null; show(); draw(); } });
 $('gps').addEventListener('click', () => {
-  spotAt = null; wanted = true;
-  if (watchId === null) startGps(); else if (me) toMe();
+  const again = follow && me && !spotAt; spotAt = null; wanted = true;
+  if (watchId === null) startGps();
+  else if (again && headUp) { setHeadUp(false); turnTo(0); }
+  else if (again && heading !== null) { setHeadUp(true); turnTo(-heading * RAD); } // pressed again: the map turns with the phone
+  else if (me) toMe();
   show();
 });
 $('cme').addEventListener('click', () => { if (me) { conv = { at: me.at }; showConvert(); } else { if (watchId === null) startGps(); $('nout').textContent = gpsNote; } });

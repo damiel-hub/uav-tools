@@ -72,7 +72,8 @@ After that it opens without a network. Send the `.fieldpack` from the planner to
 ## The map on the phone
 
 - **Layers:** the button at the top right switches the orthophoto, the satellite pictures and the terrain on and off, and changes their order. The satellite pictures need a network; the other two come from the package.
-- **Location:** the round button brings the map back to you. The blue beam shows where the phone points. An iPhone asks for permission when you first tap the screen.
+- **Turning:** turn two fingers on the map. The compass needle that then appears at the right brings north back to the top.
+- **Location:** the round button brings the map back to you. Press it again and the map turns with the phone; once more, and north is at the top. The blue beam shows where the phone points. An iPhone asks for permission when you first tap the screen.
 - **Dial:** under **Points**, tap it to change between the direction of the point and north.
 - **Panel:** pull it down for more map, up for more numbers.
 
