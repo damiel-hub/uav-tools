@@ -17,6 +17,8 @@ body{--sheet:58dvh;grid-template:minmax(0,1fr) var(--sheet)/minmax(0,1fr)}
 @media(orientation:portrait){#panel{border-radius:14px 14px 0 0;margin-top:-14px;z-index:2;box-shadow:0 -2px 10px #0003}#mapbox{padding-bottom:14px}#mapbox #gps,#mapbox #readout{bottom:26px}#mapbox #credit{bottom:14px}#big{display:none}body.glide{transition:grid-template-rows .22s ease-out}}
 @media(prefers-reduced-motion:reduce){body.glide{transition:none}}
 #grip{display:block;width:100%;min-height:24px;height:24px;padding:0;border:0;border-radius:0;background:var(--bg);flex:none;touch-action:none}#grip::before{content:"";display:block;width:42px;height:5px;border-radius:3px;background:#a9afb6;margin:0 auto}header{touch-action:none;flex:none}
+header>div{position:relative;flex:none}header #files{inset:0;width:100%;height:100%;min-height:0;padding:0;cursor:pointer;z-index:1} /* lies over the button, so a tap goes straight to it */
+@media(orientation:portrait){body.low #status{bottom:calc(var(--sheet) + 14px)}}
 #panel{background:var(--pane)}
 header{display:flex;align-items:center;gap:8px;padding:0 10px 0 4px;background:var(--bg);border-bottom:1px solid var(--line)}
 header nav{flex:1}nav button{min-height:50px;padding:6px 8px}

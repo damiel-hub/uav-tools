@@ -50,7 +50,7 @@ function askCompass() { // an iPhone only asks while something is being tapped, 
   asked = true;
   DeviceOrientationEvent.requestPermission().then(r => { if (r !== 'granted') { gpsNote = ''; say([], '', 'The direction of the phone stays off, because Motion &amp; Orientation was not allowed. Close the app and open it again to be asked once more.'); } }).catch(() => { asked = false; });
 }
-document.addEventListener('click', () => askCompass());
+document.addEventListener('click', e => { if (!e.target.closest('label,input,select')) askCompass(); }); // its question would keep the list of files from opening
 
 let dialNorth = false;            // the dial in the Points tab points north, not to the point
 try { dialNorth = localStorage.getItem('uav-dial') === 'north'; } catch { /* private window */ }
@@ -244,14 +244,14 @@ addEventListener('online', draw);
 const upright = matchMedia('(orientation:portrait)'), sheet = { open: 0.58, now: 0.58 }; // now: share of the screen; 0 is only the tabs
 const low = () => $('grip').offsetHeight + $('panel').querySelector('header').offsetHeight + (parseFloat(getComputedStyle($('panel')).paddingBottom) || 0) - 14; // the panel reaches 14 px over the map
 function setSheet(px, glide) { document.body.classList.toggle('glide', !!glide); document.body.style.setProperty('--sheet', `${Math.round(px)}px`); }
-function snap(share) { sheet.now = share; setSheet(share ? innerHeight * share : low(), true); $('panel').classList.toggle('low', !share); $('scroll').inert = !share; }
+function snap(share) { sheet.now = share; setSheet(share ? innerHeight * share : low(), true); document.body.classList.toggle('low', !share); $('scroll').inert = !share; }
 let pull = null;
 $('panel').addEventListener('touchstart', e => { pull = !upright.matches || e.touches.length > 1 ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY, h: sheet.now ? innerHeight * sheet.now : low(), body: !!e.target.closest('#scroll'), on: false, last: [] }; }, { passive: true });
 $('panel').addEventListener('touchmove', e => {
   if (!pull) return;
   const f = e.touches[0], dy = f.clientY - pull.y;
   if (!pull.on) { // in the text a pull only counts from its very top, downwards; anything else scrolls
-    if (Math.abs(dy) < 7 && Math.abs(f.clientX - pull.x) < 7) return;
+    if (Math.abs(dy) < 14 && Math.abs(f.clientX - pull.x) < 14) return; // a finger that taps slips a little
     if (Math.abs(f.clientX - pull.x) > Math.abs(dy) || pull.body && (dy < 0 || $('scroll').scrollTop > 0)) { pull = null; return; }
     pull.on = true; pull.y = f.clientY;
   }
