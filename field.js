@@ -164,6 +164,13 @@ page.tap = (at, near) => {
   show(); draw();
 };
 page.turns = true;
+let scaled = '';
+function showScale() { // always there once the map has a place, also without a package
+  const on = !!proj && !!(extent() || me || conv), k = view.s / dpr(), nice = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].filter(m => m * k < 110).pop() || 2, up = $('readout').hidden ? 26 : 26 + $('readout').offsetHeight + 7;
+  const text = `${nice >= 1000 ? `${nice / 1000} km` : `${nice} m`}${view.r ? '' : ' ↑ N'}`, now = [on, text, (nice * k).toFixed(1), up].join();
+  if (now === scaled) return;
+  scaled = now; $('scale').hidden = !on; $('scale').style.setProperty('--up', `${up}px`); $('scale').innerHTML = `<i style="width:${(nice * k).toFixed(1)}px"></i><span>${text}</span>`;
+}
 page.twisted = () => { if (headUp) setHeadUp(false); };
 page.moved = () => { follow = false; if (headUp) setHeadUp(false); $('gps').setAttribute('aria-pressed', false); };
 page.pivot = () => follow ? me.at : null;
@@ -185,7 +192,7 @@ page.paint = u => {
     }
     spot(me.at, 8, '#1a73e8', '#fff', 3);
   }
-  if (extent()) drawScale();
+  showScale();
   $('north').hidden = !view.r; if (view.r) $('north').firstElementChild.style.transform = `rotate(${view.r}rad)`;
 };
 
@@ -236,7 +243,7 @@ function drawSatellite() {
 page.base = () => {
   ctx.fillStyle = '#dfe2e4'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.imageSmoothingEnabled = true;
   let credit = '';
-  for (const [k, on] of [...layers].reverse()) if (on && has(k)) { if (k === 'dem') hillshade(0); else if (k === 'photo') drawPhotos(); else credit = drawSatellite() || ''; }
+  for (const [k, on] of [...layers].reverse()) if (on && has(k)) { if (k === 'dem') hillshade(0); else if (k === 'photo') drawPhotos(); else if (proj) credit = drawSatellite() || ''; }
   ctx.imageSmoothingEnabled = false; $('credit').hidden = !credit; $('credit').textContent = credit;
 };
 $('north').addEventListener('click', () => { if (headUp) setHeadUp(false); turnTo(0); });
