@@ -9,6 +9,7 @@ const ICONS = { // drawn on 24 x 24
   photo: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.3" cy="10" r="1.7"/><path d="M21 16.5l-5.2-5.2L8 19"/>', terrain: '<path d="M2.5 19L9 7l4 7 2.6-4.2L21.5 19z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', all: '<rect x="3.5" y="3.5" width="17" height="17" rx="2" stroke-dasharray="3.2 3"/><path d="M8 15.5l2-7 6 1.5 .5 5z"/>', target: '<circle cx="12" cy="12" r="6.5"/><path d="M12 2.5v4.6M12 16.9v4.6M2.5 12h4.6M16.9 12h4.6"/>',
   undo: '<path d="M8.5 5L4 9.5 8.5 14"/><path d="M4 9.5h10a5.5 5.5 0 0 1 0 11h-3"/>', side: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M9.5 4.5v15M6 8.5h.6M6 11.5h.6"/>', more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/>', copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>',
+  layers: '<path d="M12 3.5l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5M3 16.5l9 5 9-5"/>', up: '<path d="M6 14.5l6-6 6 6"/>', down: '<path d="M6 9.5l6 6 6-6"/>',
   me: '<path d="M20.5 3.5L3.5 10.6l7 2.9 2.9 7z"/>', wide: '<path d="M7 14l5 5 5-5M7 10l5-5 5 5"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
 const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -21,6 +22,7 @@ const page = {
   grab: null,      // return true on press to take over the drag; then drag() and drop() are called and the map stays put
   drag() {}, drop() {}, hover() {},
   moved() {},      // the map was moved somewhere else
+  base: null,      // draws what lies under the blocks, when the app has its own list of layers
   value: () => '', // what else to say about the place under the mouse, as HTML
   solid: null,     // the 3D view while it is open: look(box), zoom(k), pixels(a, b). It then has the mouse as well
 };
@@ -99,21 +101,21 @@ const inMap = ([x, y]) => { const e = extent(); return !!e && x > e[0] - 500 && 
 
 const shade = document.createElement('canvas'), pen = shade.getContext('2d');
 let shadeOf = '';
-function hillshade() {
+function hillshade(blank) { // blank: the colour where there is no terrain; 0 lets the layer below show
   if (!G) { ctx.fillStyle = '#dfe2e4'; return ctx.fillRect(0, 0, canvas.width, canvas.height); }
-  const q = dpr() > 1 ? 2 : 1, W = Math.ceil(canvas.width / q), H = Math.ceil(canvas.height / q), key = [view.x, view.y, view.s, W, H, G.w, G.x0].join(); // half resolution on phones keeps dragging smooth
+  const q = dpr() > 1 ? 2 : 1, W = Math.ceil(canvas.width / q), H = Math.ceil(canvas.height / q), key = [view.x, view.y, view.s, W, H, G.w, G.x0, blank].join(); // half resolution on phones keeps dragging smooth
   if (key === shadeOf) return ctx.drawImage(shade, 0, 0, W * q, H * q); // nothing moved: save the battery
   shadeOf = key; shade.width = W; shade.height = H;
-  pen.putImageData(relief(W, H, view.x - canvas.width / 2 / view.s, view.y + canvas.height / 2 / view.s, q / view.s), 0, 0);
+  pen.putImageData(relief(W, H, view.x - canvas.width / 2 / view.s, view.y + canvas.height / 2 / view.s, q / view.s, blank), 0, 0);
   ctx.drawImage(shade, 0, 0, W * q, H * q);
 }
-function relief(W, H, left, top, m) { // the terrain with light from the north-west, as a picture of W x H pixels of m metres
+function relief(W, H, left, top, m, blank = 0xffe4e2df) { // the terrain with light from the north-west, as a picture of W x H pixels of m metres
   const img = new ImageData(W, H), px = new Uint32Array(img.data.buffer), { z, src, w, h, cell } = G, add = G.dems.map(d => Math.round(d.add / G.step)), rough = G.dems.map(d => d.res >= 10);
   for (let j = 0; j < H; j++) {
     const r = Math.floor((G.y1 - top + j * m) / cell);
     for (let i = 0; i < W; i++) {
       const c = Math.floor((left + i * m - G.x0) / cell), k = r * w + c, coarse = rough[src[k]], d = Math.max(coarse ? 10 : 1, Math.round(m / cell)); // slope over a wider distance on coarse terrain
-      if (c < d || r < d || c >= w - d || r >= h - d || !z[k]) { px[j * W + i] = 0xffe4e2df; continue; }
+      if (c < d || r < d || c >= w - d || r >= h - d || !z[k]) { px[j * W + i] = blank; continue; }
       const f = G.step / (2 * d * cell), at = q => z[q] ? z[q] - add[src[q]] : z[k] - add[src[k]], dx = (at(k + d) - at(k - d)) * f, dy = (at(k - d * w) - at(k + d * w)) * f;
       const light = Math.max(0, (0.5 * dx - 0.5 * dy + 0.7071) / Math.sqrt(1 + dx * dx + dy * dy)), v = coarse ? 172 + 72 * light : 40 + 205 * light; // light from the north-west at 45 degrees
       px[j * W + i] = 0xff000000 | v << 16 | v << 8 | v;
@@ -141,7 +143,7 @@ function drawPhotos() { // coarse first, fine on top: while the fine one loads, 
 
 let queued = false;
 function draw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; taken.length = 0; if (canvas.width && canvas.height) page.paint(dpr()); }); } }
-function drawBase() { $('layer').hidden = !photos || !G; ctx.imageSmoothingEnabled = true; hillshade(); drawPhotos(); ctx.imageSmoothingEnabled = false; }
+function drawBase() { if (page.base) return page.base(); $('layer').hidden = !photos || !G; ctx.imageSmoothingEnabled = true; hillshade(); drawPhotos(); ctx.imageSmoothingEnabled = false; }
 
 const taken = []; // where labels were drawn in this picture, for those that can stay away
 function label(s, x, y, size = 13, align = 'center') {
@@ -182,7 +184,7 @@ function drawPoints(target, all) { // all: with their names, as far as there is 
   const u = dpr();
   for (const p of points) { spot(p.at, p === target ? 8 : 5, p.start ? '#111' : '#ffe14d', p.start ? '#fff' : '#111', p === target ? 3 : 1.5); if (p === target || view.s > 0.18 * u || all && !taken.some(t => t[0] < sx(p.at[0]) + 40 * u && t[2] > sx(p.at[0]) + 6 * u && t[1] < sy(p.at[1]) && t[3] > sy(p.at[1]) - 16 * u)) label(p.name, sx(p.at[0]) + 9 * u, sy(p.at[1]) - 6 * u, p === target ? 15 : 13, 'left'); }
 }
-function drawConv() { if (conv && !$('p-conv').hidden) { spot(conv.at, 7, '#fff', '#111'); label(conv.name || 'This position', sx(conv.at[0]), sy(conv.at[1]) - 13 * dpr()); } }
+function drawConv(named = true) { if (conv && !$('p-conv').hidden) { spot(conv.at, 7, '#fff', '#111'); if (named) label(conv.name || 'This position', sx(conv.at[0]), sy(conv.at[1]) - 13 * dpr()); } }
 function drawScale() { // north is up
   const u = dpr(), nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].filter(m => m * view.s < 110 * u).pop() || 5, x = 14 * u, y = canvas.height - ($('readout').offsetHeight + 24) * u;
   for (const [w, c] of [[6, '#fff'], [3, '#111']]) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + nice * view.s, y); ctx.lineWidth = w * u; ctx.strokeStyle = c; ctx.stroke(); }
@@ -214,7 +216,7 @@ try { inDegrees = localStorage.getItem('uav-readout') === 'wgs84'; } catch { /* 
 function readout(at) {
   const z = heightAt(...at), n = z === null ? null : geoidAt(...at), box = $('readout'), high = box.offsetHeight;
   lastAt = at; box.hidden = false; box.title = `Click for ${inDegrees ? proj.name : 'WGS84'}`;
-  box.innerHTML = `<strong>${inDegrees ? 'WGS84' : esc(proj.name)}</strong><span>${inDegrees ? latLon(at, 6) : `E ${at[0].toFixed(0)}, N ${at[1].toFixed(0)}`}</span>${z === null ? '' : `<span>EH ${(z + n).toFixed(0)}&nbsp;m<span class="oh">, OH ${z.toFixed(0)}&nbsp;m</span></span>`}${page.value(at)}`;
+  box.innerHTML = `<span>${inDegrees ? latLon(at, 6) : metres(at, 0)}</span>${z === null ? '' : `<span>EH ${(z + n).toFixed(0)}&nbsp;m<span class="oh">, OH ${z.toFixed(0)}&nbsp;m</span></span>`}${page.value(at)}`;
   if (box.offsetHeight !== high) draw(); // the scale bar stands on top of it
 }
 $('readout').addEventListener('click', () => { inDegrees = !inDegrees; try { localStorage.setItem('uav-readout', inDegrees ? 'wgs84' : ''); } catch { /* private window */ } if (lastAt) readout(lastAt); });
@@ -251,8 +253,8 @@ for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type,
 });
 canvas.addEventListener('wheel', e => { e.preventDefault(); if (!page.solid) zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), world(e)); }, { passive: false });
 $('zall').addEventListener('click', () => fit());
-$('layer').addEventListener('click', () => { showPhoto = !showPhoto; $('layer').innerHTML = icon(showPhoto ? 'terrain' : 'photo'); const text = showPhoto ? 'Show the terrain' : 'Show the photo'; $('layer').setAttribute('aria-label', text); $('layer').dataset.tip = text; draw(); });
-new ResizeObserver(() => { const s = canvas.width; canvas.width = canvas.clientWidth * dpr(); canvas.height = canvas.clientHeight * dpr(); if (s) view.s *= Math.min(1.5, Math.max(0.67, canvas.width / s)); draw(); }).observe($('mapbox'));
+$('layer')?.addEventListener('click', () => { showPhoto = !showPhoto; $('layer').innerHTML = icon(showPhoto ? 'terrain' : 'photo'); const text = showPhoto ? 'Show the terrain' : 'Show the photo'; $('layer').setAttribute('aria-label', text); $('layer').dataset.tip = text; draw(); });
+new ResizeObserver(() => { const s = canvas.width; canvas.width = canvas.clientWidth * dpr(); canvas.height = canvas.clientHeight * dpr(); if (s) view.s *= Math.min(1.5, Math.max(0.67, canvas.width / s)); if (s && canvas.width && canvas.height) { taken.length = 0; page.paint(dpr()); } else draw(); }).observe($('mapbox'));
 
 function reproject(old) { // the projection changed: move everything that is already loaded
   if (sameCrs(old, proj)) return;

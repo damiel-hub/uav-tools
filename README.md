@@ -13,6 +13,8 @@ This repository holds only the program. Do not add DEMs, orthophotos or `.fieldp
 
 DEMs, photos, geoid models, blocks and points are opened from your own disk and kept in your own browser. The pages carry a security rule (`connect-src 'self'`) that makes the browser refuse connections to any other site.
 
+The one exception is the **Satellite** layer of UAV Field, which is off until you switch it on. Its pictures come from the National Land Surveying and Mapping Center in Taiwan, and from Esri elsewhere, so that service sees which part of the map you look at. Your files are not sent.
+
 ## Plan a flight
 
 1. **Add your files.** Under **Data**, every kind has its own **Add** button. **Add files** at the top takes any kind, also many at once, and works out what each file is. Use the newest DEM you have: the heights are only as up to date as the DEM. Blocks can also be drawn on the map, with **Draw**.
@@ -66,6 +68,13 @@ To use the planner without a website, open `index.html` from this folder.
 - **Android:** open the address in Chrome, then choose **Add to Home screen** in its menu.
 
 After that it opens without a network. Send the `.fieldpack` from the planner to the phone, and add it with **Add files**, or later with **+**.
+
+## The map on the phone
+
+- **Layers:** the button at the top right switches the orthophoto, the satellite pictures and the terrain on and off, and changes their order. The satellite pictures need a network; the other two come from the package.
+- **Location:** the round button brings the map back to you. The blue beam shows where the phone points. An iPhone asks for permission when you first tap the screen.
+- **Dial:** under **Points**, tap it to change between the direction of the point and north.
+- **Panel:** pull it down for more map, up for more numbers.
 
 ## Files it reads
 

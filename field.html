@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <title>UAV Field</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<!-- The browser itself blocks any connection to another site: files that are added here cannot leave this phone. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; form-action 'none'">
+<!-- The browser itself blocks connections to other sites, so files that are added here cannot leave this phone. The only exception is the pictures of the Satellite layer, while it is switched on. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://wmts.nlsc.gov.tw https://server.arcgisonline.com; connect-src 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
@@ -13,7 +13,10 @@
 <meta name="apple-mobile-web-app-title" content="UAV Field">
 <link rel="stylesheet" href="style.css">
 <style>
-body{grid-template:minmax(0,42fr) minmax(0,58fr)/minmax(0,1fr)}
+body{--sheet:58dvh;grid-template:minmax(0,1fr) var(--sheet)/minmax(0,1fr)}
+@media(orientation:portrait){#panel{border-radius:14px 14px 0 0;margin-top:-14px;z-index:2;box-shadow:0 -2px 10px #0003}#mapbox{padding-bottom:14px}#mapbox #gps,#mapbox #readout{bottom:26px}#mapbox #credit{bottom:14px}#big{display:none}body.glide{transition:grid-template-rows .22s ease-out}}
+@media(prefers-reduced-motion:reduce){body.glide{transition:none}}
+#grip{display:block;width:100%;min-height:24px;height:24px;padding:0;border:0;border-radius:0;background:var(--bg);flex:none;touch-action:none}#grip::before{content:"";display:block;width:42px;height:5px;border-radius:3px;background:#a9afb6;margin:0 auto}header{touch-action:none;flex:none}
 #panel{background:var(--pane)}
 header{display:flex;align-items:center;gap:8px;padding:0 10px 0 4px;background:var(--bg);border-bottom:1px solid var(--line)}
 header nav{flex:1}nav button{min-height:50px;padding:6px 8px}
@@ -27,12 +30,14 @@ header nav{flex:1}nav button{min-height:50px;padding:6px 8px}
 .tiles{grid-template-columns:1fr 1fr}.tiles b{font-size:29px}.tiles b small{font-size:16px}.tiles span{font-size:13.5px}
 .acc{padding:3px 10px;border-radius:99px;font-size:14px;font-weight:600;color:var(--k);background:var(--f)}
 .box dl{grid-template-columns:6em 1fr;font-size:15px;gap:0}.box dt,.box dd{border-top:1px solid var(--line);padding:5px 0;min-height:40px;display:flex;align-items:center}.box dd.copy button{border:0;background:none;color:var(--act);min-width:46px;min-height:42px;padding:0}
+#layers{position:absolute;right:64px;top:calc(10px + env(safe-area-inset-top));width:min(290px,calc(100% - 74px));max-height:calc(100% - 34px);overflow-y:auto;z-index:1;background:#fff;border:1px solid #b9bec3;border-radius:11px;box-shadow:0 3px 14px #0004;padding:4px 8px 8px 12px}
+#layers .lay{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--line)}#layers label{flex:1;display:flex;align-items:center;gap:10px;min-height:48px;line-height:1.25}#layers label small{display:block;color:var(--mut)}#layers input{width:22px;height:22px;min-height:0;flex:none;accent-color:var(--act)}#layers .ib{width:40px;min-width:40px;height:42px;min-height:42px;border:0;background:none}#layers p{font-size:13px;padding-top:6px}
+#credit{position:absolute;right:76px;bottom:0;font-size:11px;line-height:1.5;padding:0 5px;background:#fffc;border-radius:4px;pointer-events:none}
 .box input,.box select{background:var(--bg)}#block{font-size:18px;font-weight:700}
 summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;color:var(--act)}summary::before{content:"";width:8px;height:8px;border:solid var(--act);border-width:0 2px 2px 0;transform:rotate(-45deg);flex:none}details[open]>summary::before{transform:rotate(45deg)}
-#way{display:flex;align-items:center;gap:14px}#way .big{flex:1}#way svg{width:64px;height:64px;color:var(--act)}
+#way{display:flex;align-items:center;gap:14px}#way .big{flex:1}#way .dial{width:86px;min-height:96px;flex:none;flex-direction:column;border:0;background:none;padding:0;font-size:13px;line-height:1.3;color:var(--act)}#dial{width:72px;height:72px;pointer-events:none}
 #plist td{padding:3px 5px}#plist td button{min-height:42px;min-width:58px;justify-content:flex-start;text-align:left}
-body.full{grid-template:minmax(0,1fr)/minmax(0,1fr)}body.full #panel{display:none}
-@media(orientation:landscape){body{grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(0,1fr)}}
+@media(orientation:landscape){body{grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(0,1fr)}#grip{display:none}body.full{grid-template:minmax(0,1fr)/minmax(0,1fr)}body.full #panel{display:none}}
 </style>
 </head>
 <body>
@@ -41,13 +46,16 @@ body.full{grid-template:minmax(0,1fr)/minmax(0,1fr)}body.full #panel{display:non
   <div id="chip" hidden></div>
   <div class="tools">
     <button id="big" class="ib" type="button" data-icon="fit" aria-label="Map on the whole screen" aria-pressed="false"></button>
-    <button id="layer" class="ib" type="button" data-icon="terrain" aria-label="Show the terrain"></button>
+    <button id="laybtn" class="ib" type="button" data-icon="layers" aria-label="Map layers" aria-expanded="false" aria-controls="layers"></button>
     <button id="zall" class="ib" type="button" data-icon="all" aria-label="Show everything"></button>
   </div>
+  <div id="layers" hidden></div>
+  <div id="credit" hidden></div>
   <button id="readout" type="button" hidden></button>
   <button id="gps" class="ib" type="button" data-icon="me" aria-label="My location" aria-pressed="false"></button>
 </div>
 <div id="panel">
+  <button id="grip" type="button" aria-label="Make the panel smaller or larger"></button>
   <header>
     <nav role="tablist">
       <button id="t-here" role="tab" type="button" aria-controls="p-here" aria-selected="true">Heights</button>
