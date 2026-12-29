@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UAV Field</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- The browser itself blocks any connection to another site: files that are added here cannot leave this phone. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; form-action 'none'">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="UAV Field">
+<link rel="stylesheet" href="style.css">
+<style>
+body{grid-template:minmax(0,42fr) minmax(0,58fr)/minmax(0,1fr)}
+#panel{background:var(--pane)}
+header{display:flex;align-items:center;gap:8px;padding:0 10px 0 4px;background:var(--bg);border-bottom:1px solid var(--line)}
+header nav{flex:1}nav button{min-height:50px;padding:6px 8px}
+#scroll{padding:12px 12px 26px}#scroll section{gap:12px}
+#offline{font-size:14px;padding:9px 16px;background:#fff8e1}
+#mapbox .ib,.ib{width:46px;height:46px;min-width:46px;min-height:46px}
+#gps{position:absolute;right:10px;bottom:12px;border-radius:50%}#mapbox #gps{width:58px;height:58px;min-width:58px;background:var(--act);color:#fff;border-color:var(--act);box-shadow:0 2px 8px #0005}#gps .i{width:27px;height:27px}#mapbox #gps[aria-pressed=false]{background:#fff;color:var(--act)}
+#mapbox #readout{max-width:calc(100% - 88px)}#readout .oh{display:none}
+#chip{position:absolute;left:10px;top:calc(10px + env(safe-area-inset-top));max-width:calc(100% - 76px);padding:4px 11px;border-radius:9px;font-size:14px;line-height:1.4}
+#chip strong{font-size:17px}
+.tiles{grid-template-columns:1fr 1fr}.tiles b{font-size:29px}.tiles b small{font-size:16px}.tiles span{font-size:13.5px}
+.acc{padding:3px 10px;border-radius:99px;font-size:14px;font-weight:600;color:var(--k);background:var(--f)}
+.box dl{grid-template-columns:6em 1fr;font-size:15px;gap:0}.box dt,.box dd{border-top:1px solid var(--line);padding:5px 0;min-height:40px;display:flex;align-items:center}.box dd.copy button{border:0;background:none;color:var(--act);min-width:46px;min-height:42px;padding:0}
+.box input,.box select{background:var(--bg)}#block{font-size:18px;font-weight:700}
+summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;color:var(--act)}summary::before{content:"";width:8px;height:8px;border:solid var(--act);border-width:0 2px 2px 0;transform:rotate(-45deg);flex:none}details[open]>summary::before{transform:rotate(45deg)}
+#way{display:flex;align-items:center;gap:14px}#way .big{flex:1}#way svg{width:64px;height:64px;color:var(--act)}
+#plist td{padding:3px 5px}#plist td button{min-height:42px;min-width:58px;justify-content:flex-start;text-align:left}
+body.full{grid-template:minmax(0,1fr)/minmax(0,1fr)}body.full #panel{display:none}
+@media(orientation:landscape){body{grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div id="mapbox">
+  <canvas id="map" aria-label="Map"></canvas>
+  <div id="chip" hidden></div>
+  <div class="tools">
+    <button id="big" class="ib" type="button" data-icon="fit" aria-label="Map on the whole screen" aria-pressed="false"></button>
+    <button id="layer" class="ib" type="button" data-icon="terrain" aria-label="Show the terrain"></button>
+    <button id="zall" class="ib" type="button" data-icon="all" aria-label="Show everything"></button>
+  </div>
+  <button id="readout" type="button" hidden></button>
+  <button id="gps" class="ib" type="button" data-icon="me" aria-label="My location" aria-pressed="false"></button>
+</div>
+<div id="panel">
+  <header>
+    <nav role="tablist">
+      <button id="t-here" role="tab" type="button" aria-controls="p-here" aria-selected="true">Heights</button>
+      <button id="t-find" role="tab" type="button" aria-controls="p-find" aria-selected="false">Points</button>
+      <button id="t-conv" role="tab" type="button" aria-controls="p-conv" aria-selected="false">Convert</button>
+    </nav>
+    <div><input id="files" type="file" multiple><label class="btn ib" for="files" data-icon="plus" aria-label="Add files" title="Add files"></label></div>
+  </header>
+  <p id="offline" hidden></p>
+  <div id="scroll">
+    <section id="p-here" role="tabpanel" aria-labelledby="t-here">
+      <div id="start" class="box" hidden><h2>Add the field package</h2><p>The .fieldpack file that the planner made. After that everything works without a network.</p><label class="btn main" for="files">Add files</label></div>
+      <div id="here" class="box"></div>
+      <div id="rc" class="box" hidden>
+        <div class="two">
+          <label class="f">Block to fly<select id="block"></select></label>
+          <label class="f">Takeoff height from<select id="from"><option value="dem">DEM + geoid</option><option value="gps">Phone GPS</option><option value="own">Typed in</option></select></label>
+        </div>
+        <label class="f" id="ownbox" hidden>EH (ellipsoidal height) of the takeoff point in m, for example from the drone's RTK<input id="own" type="number" inputmode="decimal" step="any"></label>
+        <div id="set" class="card"></div>
+      </div>
+      <div id="data" class="sub mut" hidden></div>
+    </section>
+    <section id="p-find" role="tabpanel" aria-labelledby="t-find" hidden>
+      <div id="target" class="box" hidden></div>
+      <div id="where" class="sub"></div>
+      <div id="pbox" class="box"><table id="plist"></table></div>
+      <p class="mut">In a valley the phone is often 5 to 20 m off.</p>
+    </section>
+    <section id="p-conv" role="tabpanel" aria-labelledby="t-conv" hidden>
+      <div class="box"><label class="f">Coordinates in any form, or tap the map<input id="ctext" autocomplete="off" placeholder="23 58 26.4  120 58 55.2"></label>
+        <div class="row"><button id="cme" type="button">Use my location</button></div>
+        <div id="cout"></div></div>
+      <div class="box"><h2>Heights</h2>
+        <div class="two">
+          <label class="f">EH, ellipsoidal (m)<input id="eh" type="number" inputmode="decimal" step="any"></label>
+          <label class="f">OH, sea level (m)<input id="oh" type="number" inputmode="decimal" step="any"></label>
+        </div>
+        <p id="nout" class="mut"></p></div>
+      <div class="box"><h2>RTK base station</h2>
+        <label class="f">Antenna height above the mark (m)<input id="mast" type="number" inputmode="decimal" step="any"></label>
+        <div id="bout"></div></div>
+    </section>
+  </div>
+</div>
+<div id="status" role="status" class="busy">Loading…</div>
+<script src="egm96.js"></script>
+<script src="core.js"></script>
+<script src="geotiff.js"></script>
+<script src="data.js"></script>
+<script src="map.js"></script>
+<script src="field.js"></script>
+</body>
+</html>

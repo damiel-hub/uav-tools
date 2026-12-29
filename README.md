@@ -1,0 +1,82 @@
+# UAV tools
+
+Two web tools for drone mapping in steep terrain. They work without a server: every file you add stays on your own device.
+
+| Tool | For | What it does |
+|---|---|---|
+| **UAV Planner** (`index.html`) | Computer | Finds flight heights that keep clear of the ground and the canyon walls, shows them in 3D, shows how many photos see each place, puts neighbouring blocks together to save battery, works out flight lines and battery use, writes the mission file (KMZ) for DJI Pilot 2, keeps the GCPs, and makes the pages for the scrapbook (Word or PDF) and the package for the phone |
+| **UAV Field** (`field.html`) | Phone | Offline map, your place among the blocks, GCPs and takeoff points, ellipsoidal height from the DEM and from the phone side by side, the numbers to type on the controller, and coordinates for the RTK base station |
+
+## Your data stays with you
+
+This repository holds only the program. Do not add DEMs, orthophotos or `.fieldpack` files to it: a public repository can be read by anyone.
+
+DEMs, photos, geoid models, blocks and points are opened from your own disk and kept in your own browser. The pages carry a security rule (`connect-src 'self'`) that makes the browser refuse connections to any other site.
+
+## Plan a flight
+
+1. **Add your files.** Under **Data**, every kind has its own **Add** button. **Add files** at the top takes any kind, also many at once, and works out what each file is. Use the newest DEM you have: the heights are only as up to date as the DEM. Blocks can also be drawn on the map, with **Draw**.
+2. **Set the numbers of each block:** flight height or photo detail, overlaps, direction of the lines, speed, RTH altitude. Turn the mouse wheel over a number, type it, or drag the slider. The coloured bar shows which heights are too close and which are too coarse. The word at the top right says whether the block is ready, or what to change first; rest the mouse on **Checks** to see everything that was checked. Rest the mouse on an underlined name or on a symbol and it is explained.
+   **Right-click a block** to change its outline, cut it, merge it, rename it, delete it, or take off from that place. The three dots beside its name open the same menu. GCPs, takeoff points and empty places have menus, too.
+3. **Set a takeoff point** for each block, or one for all of them. The planner checks the way in and the way home, and counts the battery from takeoff to landing.
+4. **Optimise** puts neighbours together, because most of a small block's battery goes into takeoff, the way there and home, and landing. It does so when one battery is enough, one height suits both, and no place in your outlines loses photos it needs. **Undo** brings your blocks back. To choose yourself, use **Merge with…** and **Cut in two** in the menu of a block. A longer block can take the drone around a bend and out of radio contact, so look at the result first.
+5. The buttons at the right of the map show more. **Coverage** shows how many photos see each place, all flights together: green is 5 or more, yellow is 3 or 4. **Photo detail** shows the size of a pixel on the ground, in colours and in figures.
+6. **Look at it in 3D.** Drag to turn, right-drag to move, scroll to zoom. Red is too close to the ground. The target beside the name of the block brings you back to it.
+7. **Check the GCPs** in their own tab: type new coordinates into the table, or right-click a point to move, rename or delete it. Under **Scrapbook**, **Save Word** and **Save PDF** make the pages for the field, for one river or for all: a map with the blocks, their flight heights and the GCPs, and a table to fill in on site.
+8. **Save** the mission files for the controller and the package for the phone.
+
+Drag the border between the panel and the map to make the panel wider or narrower; a double-click brings back the normal width. The first button at the top left of the map puts the panel away.
+
+A new DEM never changes a flight height by itself. When it suggests another one, a yellow box says so, and you decide.
+
+Where several DEMs cover the same place, the finest one is used, and between equally fine ones the newer file. **Use first** under **Data** changes that.
+
+## How close and how high
+
+- **OH and EH:** OH is the height above sea level, EH the ellipsoidal height. Distances and photo detail are worked out with the heights of the DEM. A DEM is taken as OH unless its file name says EH; **Data** shows which, and there you can change it. The drone flies by EH, so for the display and the mission files the geoid height is added: EH = OH + geoid height. Add the geoid model of your country, or EGM96 is used.
+- **Safe distance**, 40 m unless you change it under **Settings**, is kept in every direction: from the ground below the drone and from the walls beside it, also when they are outside the block. Every cell of the DEM counts; nothing has to be recognised as a slope. Many fine DEMs are bare ground without trees, and rivers change, so the distance has to leave room for that. With a DEM from a recent drone survey, which shows the trees, 30 m is enough.
+- **There is no limit at 400 ft (120 m).** The planner takes it that you have an approval to fly higher, and only mentions the height. The highest height is where the photos of the lowest ground get coarser than the **Default coarsest detail**. Without an approval, type a lower height.
+- **RTH altitude** is the flight height above the takeoff point, or the highest ground on the way plus the safe distance, whichever is more. The same number is used as Safe Takeoff Altitude. You can type your own; a number that is too low for the way home is refused.
+- **Photos per place:** 5 or more is what [Pix4D's quality report](https://support.pix4d.com/hc/en-us/articles/202558679) shows in green, as good. The planner says how much of each block has that many, counted with all flights that reach it.
+- **GCPs:** in a narrow valley one about every 200 m, on alternating banks, with a pair at each end, is enough for a flight without RTK ([Ferrer-González et al. 2020](https://www.mdpi.com/2072-4292/12/15/2447)). With RTK and a base station on a surveyed point 3 to 5 are enough, and a few more to check the result. Without any, a wrong base station coordinate goes unnoticed.
+- **Number of photos:** as the controller counts it. The camera shoots by time, also while the drone turns, so a faster flight takes a few more. Along the lines nothing changes.
+
+## Fly it with DJI Pilot 2
+
+1. Copy the KMZ files to a microSD card and put it into the controller.
+2. In DJI Pilot 2, open **Flight Route**, tap **Import Route (KMZ/KML)** and choose the file.
+3. Open the route and compare it with **Details** in the planner: photo detail, length, time and number of photos.
+4. Set Max Altitude on the controller higher than the RTH Altitude.
+5. Take off from somewhere else than planned? Then set Safe Takeoff Altitude and RTH Altitude again. UAV Field shows both for the place where you stand.
+
+The files are for the Mavic 3E and the Matrice 4E. The Phantom 4 RTK reads KML instead: the same button then writes that. The mission files follow [DJI's description of the format](https://github.com/dji-sdk/Cloud-API-Doc). They have not been flown yet, so try the first one over open ground.
+
+## Put it online with GitHub Pages
+
+1. Make a new public repository on GitHub.
+2. Choose **uploading an existing file**, drop in all the files of this folder, and commit.
+3. Open **Settings > Pages**, set **Source** to *Deploy from a branch*, choose `main` and `/ (root)`, and save.
+4. After a minute the tools are at `https://<your name>.github.io/<repository>/`. Phones that open this address get the field app.
+
+To use the planner without a website, open `index.html` from this folder.
+
+## Install the field app on a phone
+
+- **iPhone:** open the address in Safari, tap **Share > Add to Home Screen**, then open it once from the new icon while there is a network. Needs iOS 16.4 or newer.
+- **Android:** open the address in Chrome, then choose **Add to Home screen** in its menu.
+
+After that it opens without a network. Send the `.fieldpack` from the planner to the phone, and add it with **Add files**, or later with **+**.
+
+## Files it reads
+
+- DEM, orthophoto, geoid: GeoTIFF in UTM, TWD97 or degrees; uncompressed, LZW, Deflate or PackBits (JPEG too for photos). DEM cells of 50 m or less
+- Blocks and points: shapefile (`.shp`, `.prj` and `.dbf` together), KML, KMZ, GeoJSON; CSV for points, also straight from a GNSS receiver
+- Missions: KMZ for DJI Pilot 2
+
+The 3D view needs WebGL 2, which current versions of Chrome, Edge, Firefox and Safari have.
+
+## What it does not know
+
+Power lines, cables, new buildings, and trees that the DEM does not show. Look around before every takeoff, and test new settings over open ground first.
+
+EGM96 geoid grid: NGA, public domain. How DJI Pilot 2 lays out its lines was measured by the [FlyPath](https://github.com/dronnix-io/FlyPath) project; the program here is written from scratch.

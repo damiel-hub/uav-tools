@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UAV Planner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The browser itself blocks any connection to another site: files that are added here cannot leave this device. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; form-action 'none'">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<style>
+body{grid-template:minmax(0,1fr)/var(--side,minmax(400px,580px)) minmax(0,1fr);font-size:15px}
+h2{font-size:17px}
+#panel{background:var(--pane);border-right:1px solid var(--line);container-type:inline-size}
+#grip{position:absolute;z-index:3;left:0;top:0;bottom:0;width:9px;cursor:ew-resize;touch-action:none;outline-offset:-3px}#grip::before,#grip::after{content:"";position:absolute;left:0;border-radius:0 3px 3px 0}#grip::before{top:0;bottom:0;width:3px}#grip::after{top:calc(50% - 26px);height:52px;width:6px;background:#8b949e}#grip:hover::before,#grip:focus-visible::before,.wider #grip::before,#grip:hover::after,.wider #grip::after{background:var(--act)}.wider,.wider *{cursor:ew-resize!important;user-select:none}
+header{display:flex;align-items:center;gap:4px 14px;padding:8px 14px 0;background:var(--bg);border-bottom:1px solid var(--line)}
+header h1{font-size:17px;padding-bottom:8px}header .btn{min-height:36px;margin-bottom:8px;font-size:15px}
+nav{flex:1}nav button{flex:none;padding:4px 12px 10px;font-size:15px;min-height:42px}
+#status{bottom:62px;max-width:min(620px,calc(100vw - 28px))}
+#scroll{padding:12px}#scroll section{gap:12px}
+.box input,.box select{background:var(--bg)}.box button,.box select,.save button{min-height:36px;padding:4px 12px;font-size:14.5px}.link{border:0!important;background:none!important;color:var(--act);padding-inline:6px!important}
+[data-tip]{cursor:help}span[data-tip],label[data-tip],h2[data-tip],th[data-tip]{text-decoration:underline dotted #a5adb6;text-underline-offset:3px}
+#tip{position:fixed;z-index:9;max-width:290px;padding:8px 11px;border-radius:8px;background:#14181d;color:#fff;font-size:13.5px;line-height:1.45;pointer-events:none;box-shadow:0 3px 14px #0005}
+.wide{grid-column:1/-1}
+summary{cursor:pointer;min-height:32px;display:flex;align-items:center;gap:8px;color:var(--act)}summary::before{content:"";width:7px;height:7px;border:solid var(--act);border-width:0 2px 2px 0;transform:rotate(-45deg);flex:none}details[open]>summary::before{transform:rotate(45deg)}
+#help{padding:0 15px 8px}#help li{margin:5px 0}
+
+/* the block at the top */
+#which{width:auto;field-sizing:content;max-width:15em;font-size:19px;font-weight:700;background:none;border-color:transparent;padding-left:0;margin-left:-4px}#which:hover{border-color:var(--line)}
+#state{margin-left:auto;padding:3px 11px;border-radius:99px;font-size:14px;font-weight:600;white-space:nowrap}
+#state,#verdict,.dot{color:var(--k);background:var(--f)}
+#verdict{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 12px;border-radius:9px;line-height:1.4}#verdict p{flex:1}#verdict button{flex:none;background:var(--bg)}
+.dials{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.dial{display:grid;align-content:start;gap:3px;font-size:13px;color:var(--mut)}.dial .cap{display:flex;align-items:baseline;gap:5px;min-height:20px;white-space:nowrap}
+.dial p:empty{display:none}.plain{--k:var(--mut);--f:var(--pane)}#besttip{text-decoration:none}button:disabled{pointer-events:none}
+.dial .num{display:flex;align-items:center;gap:4px;font-size:14px}.dial .num span{flex:none}
+.dial input{min-height:36px;padding:3px 2px 3px 3px;text-align:right;background:var(--bg);font-size:16px;font-weight:600}
+.dial .cap button{display:none;min-height:0;height:20px;min-width:20px;padding:0;border:0;background:none;color:var(--act);font-size:16px;line-height:1}
+.typed.dial .cap button{display:block}.typed.dial input{border-color:var(--act);color:var(--act)}
+#dials{grid-template-columns:1fr 1fr}#dials input{font-size:29px;font-weight:700;min-height:50px}#dials .num{font-size:18px}
+#scale{position:relative;padding:2px 0 22px;margin-top:-2px}
+#zones{position:relative;height:24px;margin:0 9px;border-radius:5px;overflow:hidden;background:#eee}
+#zones span{position:absolute;top:0;bottom:0;display:grid;place-items:center;overflow:hidden;white-space:nowrap;font-size:12.5px;color:#111}
+#zones .bad{background:#f4c3c5;color:#111}#zones .yes{background:#bfe5c8}#zones .both{background:#e79a9e}
+#slide{position:absolute;left:0;top:1px;width:100%;height:26px;min-height:0;margin:0;padding:0;border:0;background:none;-webkit-appearance:none;appearance:none;cursor:ew-resize}
+#slide::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:32px;border-radius:6px;border:3px solid #fff;background:var(--act);box-shadow:0 0 0 1px #0006}
+#slide::-moz-range-thumb{width:12px;height:26px;border-radius:6px;border:3px solid #fff;background:var(--act);box-shadow:0 0 0 1px #0006}
+#ticks{position:absolute;left:9px;right:9px;top:29px;font-size:12.5px;color:var(--mut)}#ticks span{position:absolute;white-space:nowrap}
+#ticks span:first-child{padding-right:4px;border-right:2px solid #111}#ticks span:last-child{padding-left:4px;border-left:2px solid #111}
+#power{display:grid;gap:9px}.tiles.three{grid-template-columns:repeat(3,1fr)}.tiles .ok{background:var(--f)}.tiles .ok b{color:var(--k)}.tiles [tabindex]{cursor:help}.bat{margin-bottom:-4px;font-size:14px}.bat strong{font-size:16px}.bat.no{color:var(--k)}
+#tip .checks{list-style:none;padding:0;display:grid;gap:5px}#tip .checks li{display:grid;grid-template-columns:17px 1fr}#tip .checks li::before{content:"✓";font-weight:700;color:#7ddf9a}#tip .checks .warn::before{content:"!";color:#ffd166}#tip .checks .no::before{content:"✕";color:#ff9c9c}#tip .checks .plain::before{content:"–";color:#b9c0c8}#tip .checks b{font-weight:600}#tip p{margin-top:8px;color:#b9c0c8}#tip:has(.checks){max-width:350px}
+.meter{display:flex;gap:2px;height:13px;border-radius:4px;overflow:hidden}.take{--c:#257de0}.go{--c:#f47230}.up{--c:#00b894}.left{--c:#dfe3e7}.meter i{background:var(--c)}
+.legend{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:2px 16px;font-size:13px;color:var(--mut)}.legend li{display:flex;align-items:center;gap:6px}.legend li::before{content:"";width:12px;height:12px;border-radius:3px;background:var(--c);flex:none}.legend b{color:var(--ink);font-weight:600}
+#home{border-top:1px solid var(--line);padding-top:11px}
+#more dl{grid-template-columns:8.5em 1fr;gap:4px 10px;font-size:14px;padding:4px 0 2px}#ctrl{padding-top:8px}#ctrl .set td{font-size:14.5px;padding:3px 6px}#ctrl p{font-size:13.5px}
+.note{border:1px solid #d9b64a;background:#fff8e1;border-radius:12px;padding:10px 14px;display:flex;align-items:center;gap:8px}.note p{flex:1}.note button{min-height:36px;font-size:14.5px;flex:none}
+input.turn{outline:2px solid #5a93cc;outline-offset:0;cursor:ns-resize}
+
+/* all blocks */
+#list{max-height:46vh;overflow:auto;margin:0 -15px;padding:0 15px}
+#list thead th{position:sticky;top:0;background:var(--bg);z-index:1;vertical-align:bottom}
+#table{font-size:14px}#table td{white-space:nowrap;padding:2px 5px}#table th{padding:4px 5px;font-size:12.5px;line-height:1.25}#table td:first-child button{display:inline-block;max-width:124px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+#table .h{display:flex;align-items:center;justify-content:flex-end;gap:2px}
+#table .h input{width:84px;min-height:32px;padding:2px 2px 2px 8px;text-align:right;font-size:14.5px;background:var(--bg)}
+#table .h button{visibility:hidden;min-height:32px;min-width:22px;padding:0;justify-content:center;font-size:16px}
+#table .typed .h button,#table .other .h button{visibility:visible}#table .typed .h input{border-color:var(--act);font-weight:700;color:var(--act)}
+#table td:last-child button{justify-content:flex-end;padding:0 4px}
+.dot{display:inline-grid;place-items:center;width:17px;height:17px;border-radius:50%;margin-right:7px;font-size:11px;font-weight:700;vertical-align:1px}
+td.few{color:var(--warn);font-weight:700}td.power{background:linear-gradient(90deg,#257de0 var(--w,0),#dfe3e7 0) 100% calc(100% - 4px)/50px 4px no-repeat}
+#optbox{border-block:1px solid var(--line);padding:3px 0}#optsum{flex-wrap:wrap;gap:2px 8px}#optsum span{color:var(--mut);font-size:13.5px}#optsum span::before{content:"· "}
+#opts{padding:6px 0 10px;gap:10px 14px}#opts input,#opts select{min-height:38px;font-size:15px;background:var(--bg)}#opts label{justify-items:start}#opts input,#opts select{justify-self:stretch}
+
+/* data */
+.part{display:grid;gap:6px}.part .mut{font-size:13.5px}
+.data{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 10px;line-height:1.35;border-top:1px solid var(--line);padding-top:7px}
+.data strong{display:block;overflow-wrap:anywhere;font-size:14.5px}.data .row{gap:6px;flex-wrap:nowrap}
+.data button,.data select{min-height:32px;width:auto;padding:2px 9px;font-size:14px}
+
+/* GCPs */
+.chips{display:flex;flex-wrap:wrap;gap:6px}.box .chips button{min-height:32px;padding:3px 12px;border-radius:99px;font-size:14px;background:var(--bg)}.chips button span{color:var(--mut);margin-left:6px}.box .chips button[aria-pressed=true]{background:var(--act);border-color:var(--act);color:#fff}.chips button[aria-pressed=true] span{color:#fff}
+#glist{max-height:52vh;overflow:auto;margin:0 -15px;padding:0 15px}#gtable{font-size:14px}#gtable th{position:sticky;top:0;background:var(--bg);z-index:1;padding:4px 5px;font-size:12.5px}#gtable td{padding:1px 3px;white-space:nowrap}#gtable td:nth-child(5){max-width:110px;overflow:hidden;text-overflow:ellipsis}
+#gtable input{min-height:32px;padding:2px 6px;border-color:transparent;background:none;font-size:14.5px;text-align:right}#gtable td:first-child input{text-align:left;font-weight:600}#gtable input:hover{border-color:var(--line)}#gtable input:focus{background:var(--bg);border-color:var(--act)}#gtable td:first-child{width:92px;min-width:62px}#gtable input[type=number]{min-width:98px;-moz-appearance:textfield;appearance:textfield}#gtable input::-webkit-inner-spin-button{display:none}#gtable button{min-width:30px;min-height:32px;padding:0;color:var(--mut)}#gtable tbody tr{cursor:pointer}
+
+/* map */
+#gl{position:absolute;inset:0;width:100%;height:100%}#gl+#map{position:relative}
+#edit{position:absolute;left:10px;top:10px;max-width:calc(100% - 80px);display:flex;align-items:flex-start;gap:10px}
+#edit .row{gap:6px;flex-wrap:nowrap}
+#edit,#edit .row{pointer-events:none}#edit button,#hint{pointer-events:auto}
+#hint{padding:4px 5px 4px 13px;border-radius:9px;font-size:15px;min-height:40px;display:flex;align-items:center;gap:10px;box-shadow:0 1px 5px #0003}#hint button{min-height:32px;padding:2px 11px;font-size:14.5px}#hint span:last-child{padding-right:9px}
+#pop{position:fixed;z-index:8;min-width:170px;padding:6px;border-radius:10px;background:var(--bg);border:1px solid #b9bec3;box-shadow:0 5px 22px #0004}#pop strong{display:block;padding:4px 10px 5px;font-size:14px;overflow-wrap:anywhere}#pop hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
+#pop [role=menuitem]{display:flex;justify-content:flex-start;width:100%;min-height:34px;padding:3px 10px;border:0;background:none;font-size:15px;border-radius:6px}#pop [role=menuitem]:hover,#pop [role=menuitem]:focus{background:var(--pane);outline:0}#pop .bad{color:var(--bad)}#pop label{padding:4px 6px 6px}#pop input{background:var(--bg);min-width:210px}
+#map.pick{cursor:crosshair}
+#key{position:absolute;right:10px;bottom:12px;margin:0;padding:6px 10px;list-style:none;display:grid;gap:1px;font-size:13px;background:rgba(255,255,255,.94);color:#111;border:1px solid #b9bec3;border-radius:7px;pointer-events:none}
+#key li{display:flex;align-items:center;gap:8px}#key li::before{content:"";width:20px;height:var(--h,12px);background:var(--c);border-radius:2px;flex:none}#key .title{font-weight:600}#key .title::before{display:none}
+#key .edge{--c:#0b4f94;--h:4px}#key .line{--c:#0b4f94;--h:2px}#key .mission{--c:#0a7d2c;--h:3px}#key .way{--c:repeating-linear-gradient(90deg,#111 0 5px,transparent 5px 8px);--h:3px}#key .near{--c:#e0252b}
+@media(max-width:820px){body{grid-template:minmax(0,1fr) minmax(0,1fr)/minmax(0,1fr)}#mapbox{order:-1}#key{display:none}}
+body.slim{grid-template:minmax(0,1fr)/minmax(0,1fr)}body.slim #panel,body.slim #grip{display:none}@media(max-width:820px){#grip{display:none}}
+/* a narrow panel */
+@container (max-width:545px){header h1{display:none}}
+@container (max-width:565px){.dials{grid-template-columns:repeat(3,1fr)}}
+@container (max-width:500px){.dial input{-moz-appearance:textfield;appearance:textfield}.dial input::-webkit-inner-spin-button{display:none}.tiles{grid-template-columns:1fr 1fr}#dials input{font-size:24px}#zones span{font-size:11px}}
+@container (max-width:430px){.dial{font-size:12.4px}.dial .cap{gap:2px}nav button{padding-inline:7px}header{gap:4px 8px;padding-inline:8px}.two{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div id="panel">
+  <header>
+    <h1>UAV Planner</h1>
+    <nav role="tablist">
+      <button id="t-plan" role="tab" type="button" aria-controls="p-plan" aria-selected="true">Blocks</button>
+      <button id="t-gcps" role="tab" type="button" aria-controls="p-gcps" aria-selected="false">GCPs</button>
+      <button id="t-data" role="tab" type="button" aria-controls="p-data" aria-selected="false">Data</button>
+      <button id="t-conv" role="tab" type="button" aria-controls="p-conv" aria-selected="false">Convert</button>
+    </nav>
+    <div><input id="one" type="file" multiple hidden><input id="files" type="file" multiple><label class="btn main" for="files">Add files</label></div>
+  </header>
+  <div id="scroll">
+    <section id="p-plan" role="tabpanel" aria-labelledby="t-plan">
+      <div id="welcome" class="box" hidden>
+        <h2>Drop your files anywhere on this page</h2>
+        <ul>
+          <li><strong>DEM</strong> (GeoTIFF), the newest you have</li>
+          <li><strong>Flight blocks</strong> (shapefile with its .prj and .dbf, KML or GeoJSON)</li>
+          <li>If you like: geoid model, orthophoto, GCPs</li>
+        </ul>
+        <p class="mut">They stay on this computer.</p>
+      </div>
+      <div id="held" class="note" hidden></div>
+      <div id="card" class="box" hidden>
+        <div class="head"><select id="which" aria-label="Block"></select><span id="ha" class="mut"></span><strong id="state"></strong><button id="go" class="ib" type="button" data-icon="target" data-tip="Show this block on the map" aria-label="Show this block on the map"></button><button id="bmenu" class="ib" type="button" data-icon="more" data-tip="Edit, cut, merge, rename, delete. A right-click on the block does the same" aria-label="Change this block"></button></div>
+        <div id="verdict" aria-live="polite" hidden></div>
+        <div class="dials" id="dials"></div>
+        <div id="scale"><div id="zones" aria-hidden="true"></div><input id="slide" type="range" step="1" aria-label="Flight height, ellipsoidal (EH), in metres"><div id="ticks" aria-hidden="true"></div></div>
+        <div class="dials" id="dials2"></div>
+        <div id="power"></div>
+        <div id="home" class="sub"><span class="mut">Takeoff</span><strong id="toff"></strong><span id="mates" class="mut"></span>
+          <button id="settake" type="button" aria-pressed="false">Set on map</button><button id="toall" type="button" hidden>Use for all</button><button id="notoff" type="button" aria-label="Remove the takeoff point" title="Remove" hidden>✕</button>
+          <button id="flyone" type="button" class="push">Save KMZ</button></div>
+        <details id="more"><summary>Details</summary><dl id="facts"></dl><div id="ctrl"></div></details>
+      </div>
+      <div id="missions" class="box" hidden></div>
+      <div id="all" class="box" hidden>
+        <div class="head"><h2>All blocks</h2><button id="draw" type="button">Draw</button><span id="besttip"><button id="bestall" type="button">Optimise</button></span></div>
+        <div id="sum" class="tiles"></div>
+        <details id="optbox"><summary id="optsum">Settings</summary>
+          <form id="opts" class="two">
+            <label class="f">Drone<select id="drone"></select></label>
+            <label class="f"><span data-tip="Minutes in the air that one battery is counted for. It comes with the drone: change it for cold or windy days.">Battery time (min)</span><input id="air" type="number" min="5" max="60"></label>
+            <label class="f"><span data-tip="Kept in every direction: from the ground below the drone and from the walls beside it. 40 m leaves room for trees that a DEM does not show. With a DEM from a recent drone survey, 30 m is enough.">Safe distance (m)</span><input id="safe" type="number" value="40" min="0" max="100"></label>
+            <label class="f"><span data-tip="No photo of a block may be coarser than this, not even over its lowest ground. It sets the highest flight height.">Default coarsest detail (cm)</span><input id="gsd" type="number" value="5" min="0.5" step="0.5"></label>
+            <label class="f">Default side overlap (%)<input id="side" type="number" value="80" min="1" max="95"></label>
+            <label class="f">Default front overlap (%)<input id="front" type="number" value="80" min="1" max="95"></label>
+            <label class="f"><span data-tip="ASL keeps the same height from any takeoff point and needs RTK. ALT counts from the planned takeoff point.">Height mode</span><select id="heights"><option value="asl">ASL</option><option value="alt">ALT</option></select></label>
+          </form>
+        </details>
+        <div id="list"><table id="table"></table></div>
+      </div>
+      <div id="save" class="box save"><div class="sub"><button id="fly" type="button" class="main">Save all KMZ</button><button id="pack" type="button">Save phone package</button></div>
+        <details><summary>Other files</summary><div class="sub"><button id="csv" type="button">Table (CSV)</button><button id="layer2" type="button">Blocks for QGIS</button><button id="geo" type="button">Places too close to the ground</button></div></details></div>
+      <details id="help"><summary>How it works, and what it does not check</summary>
+        <ul>
+          <li><strong>Not checked:</strong> power lines, cables, new buildings. Look around before every takeoff.</li>
+          <li><strong>EH and OH:</strong> the DEM (OH) is used as it is for all distances. For the drone, the geoid height is added: EH = OH + geoid height.</li>
+          <li><strong>Lowest height:</strong> the drone keeps the safe distance from every 2 m cell of the DEM, also from walls outside the block.</li>
+          <li><strong>Highest height:</strong> where the photos of the lowest ground get too coarse. The suggestion is 2 m below it. There is no limit at 400 ft.</li>
+          <li><strong>A new DEM never changes a height.</strong> When it suggests another one, a yellow box asks you.</li>
+          <li><strong>Overlaps</strong> are counted at the middle of the ground, or higher when the highest ground would get less than 60% side overlap.</li>
+          <li><strong>Flight lines</strong> are laid out like DJI Pilot 2 does it, in the direction with the shortest flight.</li>
+          <li><strong>5 or more photos</strong> on a place is what Pix4D's quality report shows in green, as good.</li>
+          <li><strong>Optimise</strong> puts neighbours together, because most of a small block's battery goes into takeoff, the way and landing. A longer block can lead around a bend and out of radio contact: then use Undo, or Cut in two.</li>
+          <li><strong>Battery:</strong> a Mavic 3E counts as 22 min in the air; in real flights it was changed after 18 to 23.</li>
+          <li><strong>KMZ:</strong> for DJI Pilot 2. Blocks that are too close to the ground or have no takeoff point are not written.</li>
+          <li><strong>Pale grey terrain</strong> is coarse. 20 m is added to it, because it has no trees.</li>
+        </ul>
+      </details>
+    </section>
+    <section id="p-data" role="tabpanel" aria-labelledby="t-data" hidden>
+      <div id="data" style="display:contents"></div>
+      <p class="mut">Everything stays in this browser, on this computer.</p>
+    </section>
+    <section id="p-conv" role="tabpanel" aria-labelledby="t-conv" hidden>
+      <div class="box"><label class="f">Coordinates in any form, or click the map<input id="ctext" autocomplete="off" placeholder="23 58 26.4  120 58 55.2"></label>
+        <div id="cout"></div></div>
+      <div class="box"><h2>Heights</h2>
+        <div class="two">
+          <label class="f">EH, ellipsoidal (m)<input id="eh" type="number" step="any" data-wheel="0.1"></label>
+          <label class="f">OH, above sea level (m)<input id="oh" type="number" step="any" data-wheel="0.1"></label>
+        </div>
+        <p id="nout" class="mut"></p></div>
+      <div class="box"><h2>RTK base station</h2>
+        <label class="f">Antenna height above the mark (m)<input id="mast" type="number" step="any" data-wheel="0.01"></label>
+        <div id="bout"></div></div>
+    </section>
+    <section id="p-gcps" role="tabpanel" aria-labelledby="t-gcps" hidden>
+      <div class="box">
+        <div class="head"><h2>GCPs</h2><button id="gfile" type="button">Open file</button><button id="gadd" type="button" aria-pressed="false">Add on map</button></div>
+        <div id="gsum" class="tiles"></div>
+        <div id="ggroups" class="chips" hidden></div>
+        <p id="gempty" class="mut">CSV, shapefile or KML. Or right-click the map to add one.</p>
+        <div id="glist"><table id="gtable"></table></div>
+      </div>
+      <div id="gbook" class="box save">
+        <h2>Scrapbook</h2>
+        <label id="gtitlebox" class="f"><span data-tip="Stands above the map and the table, for example the name of the river.">Title</span><input id="gtitle" autocomplete="off"></label>
+        <div class="sub"><button id="gword" type="button" class="main" data-tip="For each river: a map with the flight blocks, their heights and the GCPs, and a table to fill in on site">Save Word</button><button id="gpdf" type="button" class="main" data-tip="The same pages as a PDF, ready to print">Save PDF</button><button id="pcsv" type="button" class="push">Table (CSV)</button></div>
+      </div>
+    </section>
+  </div>
+</div>
+<div id="mapbox">
+  <div id="grip" role="separator" aria-orientation="vertical" aria-controls="panel" aria-label="Width of the panel" title="Drag to change the width. Double-click: back to normal" tabindex="0"></div>
+  <canvas id="gl" hidden></canvas>
+  <canvas id="map" aria-label="Map" tabindex="0"></canvas>
+  <div id="edit">
+    <div class="row"><button id="slim" class="ib" type="button" data-icon="side" aria-controls="panel"></button><button id="undo" class="ib" type="button" data-icon="undo" data-tip="Undo (Ctrl+Z)" aria-label="Undo" disabled></button></div>
+    <p id="hint" hidden></p>
+  </div>
+  <div class="tools">
+    <button id="solid" class="ib" type="button" data-tip="3D view or flat map" aria-label="3D view or flat map">3D</button>
+    <button id="cover" class="ib" type="button" data-icon="coverage" data-tip="Coverage: how many photos see each place" aria-label="Coverage" aria-pressed="false"></button>
+    <button id="fine" class="ib" type="button" data-icon="detail" data-tip="Photo detail: size of a pixel on the ground" aria-label="Photo detail" aria-pressed="false"></button>
+    <button id="layer" class="ib" type="button" data-icon="terrain" data-tip="Show the terrain" aria-label="Show the terrain"></button>
+    <button id="zin" class="ib gap" type="button" data-icon="plus" aria-label="Zoom in"></button>
+    <button id="zout" class="ib" type="button" data-icon="minus" aria-label="Zoom out"></button>
+    <button id="zall" class="ib" type="button" data-icon="all" data-tip="Show everything" aria-label="Show everything"></button>
+  </div>
+  <button id="readout" type="button" hidden></button>
+  <ul id="key" aria-label="What the map shows" hidden></ul>
+</div>
+<div id="pop" hidden></div>
+<div id="status" role="status" class="busy">Loading…</div>
+<div id="tip" role="tooltip" hidden></div>
+<script src="egm96.js"></script>
+<script src="core.js"></script>
+<script src="mission.js"></script>
+<script src="geotiff.js"></script>
+<script src="data.js"></script>
+<script src="shape.js"></script>
+<script src="map.js"></script>
+<script src="menu.js"></script>
+<script src="view3d.js"></script>
+<script src="gcps.js"></script>
+<script src="pdf.js"></script>
+<script src="pages.js"></script>
+<script src="planner.js"></script>
+</body>
+</html>

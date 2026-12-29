@@ -1,0 +1,271 @@
+'use strict';
+// The map, the Convert tab and the small helpers used by both the planner and the field app. Each app hangs its own parts on `page`.
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`).replace(/(\d) (?=(?:m|cm|km|ha|m²)\b)/g, '$1&nbsp;'); // keep a number and its unit on one line
+const btn = (text, attr) => `<button type="button" ${attr}>${text}</button>`;
+const ICONS = { // drawn on 24 x 24
+  coverage: '<rect x="3" y="3" width="10" height="8" rx="1.2"/><rect x="7" y="8" width="10" height="8" rx="1.2"/><rect x="11" y="13" width="10" height="8" rx="1.2"/>',
+  detail: '<path d="M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16"/><path d="M9.3 9.3h5.4v5.4H9.3z" fill="currentColor"/>',
+  photo: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.3" cy="10" r="1.7"/><path d="M21 16.5l-5.2-5.2L8 19"/>', terrain: '<path d="M2.5 19L9 7l4 7 2.6-4.2L21.5 19z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', all: '<rect x="3.5" y="3.5" width="17" height="17" rx="2" stroke-dasharray="3.2 3"/><path d="M8 15.5l2-7 6 1.5 .5 5z"/>', target: '<circle cx="12" cy="12" r="6.5"/><path d="M12 2.5v4.6M12 16.9v4.6M2.5 12h4.6M16.9 12h4.6"/>',
+  undo: '<path d="M8.5 5L4 9.5 8.5 14"/><path d="M4 9.5h10a5.5 5.5 0 0 1 0 11h-3"/>', side: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M9.5 4.5v15M6 8.5h.6M6 11.5h.6"/>', more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/>', copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>',
+  me: '<path d="M20.5 3.5L3.5 10.6l7 2.9 2.9 7z"/>', wide: '<path d="M7 14l5 5 5-5M7 10l5-5 5 5"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
+};
+const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+for (const b of document.querySelectorAll('[data-icon]')) b.innerHTML = icon(b.dataset.icon);
+let blocks = [], points = [], picked = null; // picked: the block that is selected
+let conv = null;                             // position in the Convert tab, with .eh when it came from a measured point
+const page = {
+  paint() {},      // draws the map; gets canvas pixels per CSS pixel
+  tap() {},        // the map was tapped: position, and the point next to it
+  grab: null,      // return true on press to take over the drag; then drag() and drop() are called and the map stays put
+  drag() {}, drop() {}, hover() {},
+  moved() {},      // the map was moved somewhere else
+  value: () => '', // what else to say about the place under the mouse, as HTML
+  solid: null,     // the 3D view while it is open: look(box), zoom(k), pixels(a, b). It then has the mouse as well
+};
+
+// ---------- screen ----------
+
+const latLon = (at, k = 9) => { const [lon, lat] = proj.toLonLat(...at); return `${lat.toFixed(k)}, ${lon.toFixed(k)}`; };
+const metres = (at, k = 3) => `${at[0].toFixed(k)}, ${at[1].toFixed(k)}`;
+const copyRow = (name, text) => `<dt>${name}</dt><dd class="copy">${text}${btn(icon('copy'), `data-copy="${text}" title="Copy" aria-label="Copy ${name}"`)}</dd>`;
+const signed = v => `${v < 0 ? '−' : '+'}${Math.abs(v)}`;
+
+function openTab(name) {
+  for (const t of document.querySelectorAll('[role=tab]')) { const on = t.id === `t-${name}`; t.setAttribute('aria-selected', on); $(t.getAttribute('aria-controls')).hidden = !on; }
+  $('scroll').scrollTop = 0;
+  page.tab?.(name);
+  draw();
+}
+for (const t of document.querySelectorAll('[role=tab]')) t.addEventListener('click', () => openTab(t.id.slice(2)));
+
+async function copy(text, button) {
+  try { await navigator.clipboard.writeText(text); } catch { const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
+  const old = button.innerHTML; button.textContent = 'Copied'; setTimeout(() => { button.innerHTML = old; }, 1200);
+}
+$('scroll').addEventListener('click', e => { const b = e.target.closest('[data-copy]'); if (b) copy(b.dataset.copy, b); });
+
+let fading = 0;
+function hush() { clearTimeout(fading); $('status').className = ''; $('status').innerHTML = ''; }
+const news = text => say([], '', esc(text)); // something has been done
+function say(errors, busy = '', intro = '') { // busy: what is going on now. intro: news, as HTML; it goes away by itself. Problems stay until someone closes them
+  hush(); const box = $('status'); box.className = errors.length ? 'trouble' : busy ? 'busy' : 'news';
+  const html = busy ? esc(busy) : [intro, errors.length && `<span class="bad">${errors.length === 1 ? 'Problem:' : `${errors.length} problems:`}</span><ul>${errors.map(e => `<li>${esc(e)}</li>`).join('')}</ul>`].filter(Boolean).join('<br>'); box.innerHTML = html && `<div>${html}</div>`;
+  if (busy || !box.innerHTML) return;
+  box.insertAdjacentHTML('beforeend', btn('✕', 'data-shut title="Close" aria-label="Close this message"'));
+  const leave = () => { if (box.matches(':hover,:focus-within')) fading = setTimeout(leave, 1500); else { box.classList.add('gone'); fading = setTimeout(hush, 900); } }; // not while someone reads it
+  if (!errors.length) fading = setTimeout(leave, Math.min(14000, 5000 + 45 * box.textContent.length));
+}
+
+// ---------- Convert tab ----------
+
+let heightFrom = 'eh'; // which of the two heights was typed last; the other is worked out from it
+function showConvert(typing) {
+  if (!typing && conv) { $('ctext').value = latLon(conv.at); if (conv.eh !== undefined) { $('eh').value = conv.eh.toFixed(3); heightFrom = 'eh'; } }
+  const at = conv?.at, n = at ? geoidAt(...at) : null, z = at ? heightAt(...at) : null, num = id => $(id).value.trim() === '' ? NaN : Number($(id).value);
+  $('cout').innerHTML = !at ? ($('ctext').value.trim() ? '<p class="bad">This does not look like a coordinate. Type latitude and longitude, or E and N.</p>' : '')
+    : `${conv.name ? `<h2>${esc(conv.name)}</h2>` : ''}${conv.note ? `<p class="bad">${esc(conv.note)}</p>` : ''}<dl>${copyRow('WGS84', latLon(at))}${copyRow('Degrees', dmsPair(...proj.toLonLat(...at)))}${copyRow(esc(proj.name), metres(at))}${z === null ? '' : `<dt>Ground (DEM)</dt><dd>${n === null ? '' : `EH ${(z + n).toFixed(1)} m, `}OH ${z.toFixed(1)} m</dd>`}</dl>`;
+  const v = num(heightFrom), other = heightFrom === 'eh' ? 'oh' : 'eh';
+  $(other).value = n === null || Number.isNaN(v) ? '' : (v + (heightFrom === 'eh' ? -n : n)).toFixed(3);
+  $('nout').textContent = n === null ? 'Enter a position first: the geoid height depends on where you are.' : `Geoid height here: ${n.toFixed(3)} m (${GEO && inGrid(GEO, ...at) !== null ? GEO.name : 'EGM96'}). OH = EH − geoid height.`;
+  const eh = num('eh'), up = num('mast');
+  $('bout').innerHTML = !at || Number.isNaN(eh) ? '<p class="mut">Enter the position and the EH of the mark above.</p>'
+    : `<dl>${(([lon, lat]) => copyRow('Latitude', lat.toFixed(9)) + copyRow('Longitude', lon.toFixed(9)))(proj.toLonLat(...at))}${copyRow('Height', (eh + (up || 0)).toFixed(3))}</dl><p class="mut">Height = ${eh.toFixed(3)} + ${(up || 0).toFixed(3)} m (EH).</p>`;
+  draw();
+}
+$('ctext').addEventListener('input', () => {
+  let p = parseCoord($('ctext').value);
+  const other = p && readFolded([p]);
+  if (p) { adopt(...p); conv = other ? { at: proj.fromLonLat(...other[0]), note: `Read as ${dmsPair(...other[0], 2)}, the short form some receivers use. As plain degrees it would be ${distText(bearing(proj.fromLonLat(...p), proj.fromLonLat(...other[0])).dist)} away, off your terrain.` } : { at: proj.fromLonLat(...p) }; } else conv = null;
+  showConvert(true);
+  if (conv && inMap(conv.at)) { page.moved(); [view.x, view.y] = conv.at; draw(); }
+});
+for (const id of ['eh', 'oh']) $(id).addEventListener('input', () => { heightFrom = id; showConvert(true); });
+$('mast').addEventListener('input', () => { try { localStorage.setItem('uav-mast', $('mast').value); } catch { /* private window */ } showConvert(true); });
+try { $('mast').value = localStorage.getItem('uav-mast') ?? '1.8'; } catch { $('mast').value = '1.8'; }
+
+function adopt(lon, lat) { if (!anchor && !G && !blocks.length && !points.length) proj = localCrs(lon, lat); } // no data yet: use the projection of wherever this is
+
+// ---------- map ----------
+
+const canvas = $('map'), ctx = canvas.getContext('2d'), view = { x: 0, y: 0, s: 0.1 }; // centre, and canvas pixels per metre
+const sx = x => canvas.width / 2 + (x - view.x) * view.s, sy = y => canvas.height / 2 - (y - view.y) * view.s;
+const dpr = () => Math.min(2, devicePixelRatio || 1);
+const world = e => { const b = canvas.getBoundingClientRect(), k = canvas.width / b.width; return [view.x + ((e.clientX - b.left) * k - canvas.width / 2) / view.s, view.y - ((e.clientY - b.top) * k - canvas.height / 2) / view.s]; };
+const pixels = (a, b) => page.solid ? page.solid.pixels(a, b) : Math.hypot(a[0] - b[0], a[1] - b[1]) * view.s / dpr(); // apart on screen, in CSS pixels
+const extent = () => { const list = [G && [G.x0, G.y1 - G.h * G.cell, G.x0 + G.w * G.cell, G.y1], photos && [photos.all[0], photos.all[1] - photos.all[3], photos.all[0] + photos.all[2], photos.all[1]], ...blocks.map(b => b.box), ...points.map(p => [...p.at, ...p.at])].filter(Boolean); return list.length ? join(list) : null; };
+const inMap = ([x, y]) => { const e = extent(); return !!e && x > e[0] - 500 && x < e[2] + 500 && y > e[1] - 500 && y < e[3] + 500; };
+
+const shade = document.createElement('canvas'), pen = shade.getContext('2d');
+let shadeOf = '';
+function hillshade() {
+  if (!G) { ctx.fillStyle = '#dfe2e4'; return ctx.fillRect(0, 0, canvas.width, canvas.height); }
+  const q = dpr() > 1 ? 2 : 1, W = Math.ceil(canvas.width / q), H = Math.ceil(canvas.height / q), key = [view.x, view.y, view.s, W, H, G.w, G.x0].join(); // half resolution on phones keeps dragging smooth
+  if (key === shadeOf) return ctx.drawImage(shade, 0, 0, W * q, H * q); // nothing moved: save the battery
+  shadeOf = key; shade.width = W; shade.height = H;
+  pen.putImageData(relief(W, H, view.x - canvas.width / 2 / view.s, view.y + canvas.height / 2 / view.s, q / view.s), 0, 0);
+  ctx.drawImage(shade, 0, 0, W * q, H * q);
+}
+function relief(W, H, left, top, m) { // the terrain with light from the north-west, as a picture of W x H pixels of m metres
+  const img = new ImageData(W, H), px = new Uint32Array(img.data.buffer), { z, src, w, h, cell } = G, add = G.dems.map(d => Math.round(d.add / G.step)), rough = G.dems.map(d => d.res >= 10);
+  for (let j = 0; j < H; j++) {
+    const r = Math.floor((G.y1 - top + j * m) / cell);
+    for (let i = 0; i < W; i++) {
+      const c = Math.floor((left + i * m - G.x0) / cell), k = r * w + c, coarse = rough[src[k]], d = Math.max(coarse ? 10 : 1, Math.round(m / cell)); // slope over a wider distance on coarse terrain
+      if (c < d || r < d || c >= w - d || r >= h - d || !z[k]) { px[j * W + i] = 0xffe4e2df; continue; }
+      const f = G.step / (2 * d * cell), at = q => z[q] ? z[q] - add[src[q]] : z[k] - add[src[k]], dx = (at(k + d) - at(k - d)) * f, dy = (at(k - d * w) - at(k + d * w)) * f;
+      const light = Math.max(0, (0.5 * dx - 0.5 * dy + 0.7071) / Math.sqrt(1 + dx * dx + dy * dy)), v = coarse ? 172 + 72 * light : 40 + 205 * light; // light from the north-west at 45 degrees
+      px[j * W + i] = 0xff000000 | v << 16 | v << 8 | v;
+    }
+  }
+  return img;
+}
+
+let showPhoto = true;
+const unpacked = new Map(); // decoded photo tiles. Everything on screen stays; of the rest at most 24, or a phone runs out of memory
+function picture(data) {
+  let p = unpacked.get(data);
+  if (p) unpacked.delete(data); // back to the end: used just now
+  else { p = { img: null }; createImageBitmap(data).then(img => { if (unpacked.get(data) === p) { p.img = img; draw(); } else img.close(); }).catch(() => {}); }
+  unpacked.set(data, p);
+  return p.img;
+}
+function drawPhotos() { // coarse first, fine on top: while the fine one loads, the coarse one shows
+  if (!photos || !showPhoto) return;
+  const [a, d] = [view.x - canvas.width / 2 / view.s, view.y + canvas.height / 2 / view.s], [c, b] = [view.x * 2 - a, view.y * 2 - d];
+  const need = [...(photos.all?.[4] ? [photos.all] : []), ...photos.levels.filter(l => view.s >= 0.375 / l.res).flatMap(({ size: s, tiles }) => tiles.filter(([x, y]) => x < c && x + s > a && y > b && y - s < d).map(([x, y, t]) => [x, y, s, s, t]))];
+  for (const [x, y, w, h, data] of need) { const img = picture(data); if (img) ctx.drawImage(img, sx(x), sy(y), w * view.s + 0.6, h * view.s + 0.6); }
+  for (const [data, p] of unpacked) { if (unpacked.size <= Math.max(24, need.length)) break; p.img?.close(); unpacked.delete(data); }
+}
+
+let queued = false;
+function draw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; taken.length = 0; if (canvas.width && canvas.height) page.paint(dpr()); }); } }
+function drawBase() { $('layer').hidden = !photos || !G; ctx.imageSmoothingEnabled = true; hillshade(); drawPhotos(); ctx.imageSmoothingEnabled = false; }
+
+const taken = []; // where labels were drawn in this picture, for those that can stay away
+function label(s, x, y, size = 13, align = 'center') {
+  ctx.font = `600 ${size * dpr()}px system-ui,"Segoe UI",Roboto,"Noto Sans TC","Microsoft JhengHei",sans-serif`; ctx.textAlign = align; ctx.lineJoin = 'round';
+  ctx.lineWidth = 4 * dpr(); ctx.strokeStyle = '#fff'; ctx.strokeText(s, x, y); ctx.fillStyle = '#111'; ctx.fillText(s, x, y);
+  const w = ctx.measureText(s).width, from = align === 'center' ? x - w / 2 : x; taken.push([from, y - size * dpr(), from + w, y + 3 * dpr()]);
+}
+const spot = ([x, y], ...look) => dot(sx(x), sy(y), ...look);
+function dot(x, y, radius, fill, edge = '#fff', width = 2.5) {
+  ctx.beginPath(); ctx.arc(x, y, radius * dpr(), 0, 7);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  ctx.lineWidth = width * dpr(); ctx.strokeStyle = edge; ctx.stroke();
+}
+function dashed(a, b, wide = 2.5) {
+  const u = dpr();
+  ctx.beginPath(); ctx.moveTo(sx(a[0]), sy(a[1])); ctx.lineTo(sx(b[0]), sy(b[1])); ctx.setLineDash([8 * u, 6 * u]);
+  for (const [w, c] of [[wide * 2, 'rgba(255,255,255,.8)'], [wide, '#111']]) { ctx.lineWidth = w * u; ctx.strokeStyle = c; ctx.stroke(); }
+  ctx.setLineDash([]);
+}
+function drawBlocks(strong) { // the strong ones are drawn last, so nothing covers them
+  const u = dpr(), bold = b => strong.includes(b);
+  for (const b of [...blocks].sort((a, c) => bold(a) - bold(c))) {
+    ctx.beginPath();
+    for (const ring of b.polys.flat()) ring.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)));
+    ctx.lineJoin = 'round'; ctx.lineWidth = (bold(b) ? 6 : 4) * u; ctx.strokeStyle = '#fff'; ctx.stroke();
+    ctx.lineWidth = (bold(b) ? 3.5 : 1.8) * u; ctx.strokeStyle = '#0b4f94'; ctx.stroke();
+  }
+  for (const b of blocks) if (bold(b) || (b.box[2] - b.box[0]) * view.s > 60 * u) label(b.name, sx((b.box[0] + b.box[2]) / 2), sy(b.box[3]) - 7 * u, bold(b) ? 15 : 13);
+}
+function takeoffs() { // planned takeoff points, each with the blocks that use it: [{at, list}]
+  const out = [];
+  for (const b of blocks) if (b.takeoff) { const s = out.find(s => s.at[0] === b.takeoff[0] && s.at[1] === b.takeoff[1]); if (s) s.list.push(b); else out.push({ at: b.takeoff, list: [b] }); }
+  return out;
+}
+const nameList = list => list.length > 3 ? `${list.slice(0, 2).map(b => b.name).join(', ')} and ${list.length - 2} more` : list.map(b => b.name).join(', ');
+const takeoffName = s => `Takeoff ${s.list.length === blocks.length && s.list.length > 1 ? 'for all' : nameList(s.list)}`;
+function drawPoints(target, all) { // all: with their names, as far as there is room
+  const u = dpr();
+  for (const p of points) { spot(p.at, p === target ? 8 : 5, p.start ? '#111' : '#ffe14d', p.start ? '#fff' : '#111', p === target ? 3 : 1.5); if (p === target || view.s > 0.18 * u || all && !taken.some(t => t[0] < sx(p.at[0]) + 40 * u && t[2] > sx(p.at[0]) + 6 * u && t[1] < sy(p.at[1]) && t[3] > sy(p.at[1]) - 16 * u)) label(p.name, sx(p.at[0]) + 9 * u, sy(p.at[1]) - 6 * u, p === target ? 15 : 13, 'left'); }
+}
+function drawConv() { if (conv && !$('p-conv').hidden) { spot(conv.at, 7, '#fff', '#111'); label(conv.name || 'This position', sx(conv.at[0]), sy(conv.at[1]) - 13 * dpr()); } }
+function drawScale() { // north is up
+  const u = dpr(), nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].filter(m => m * view.s < 110 * u).pop() || 5, x = 14 * u, y = canvas.height - ($('readout').offsetHeight + 24) * u;
+  for (const [w, c] of [[6, '#fff'], [3, '#111']]) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + nice * view.s, y); ctx.lineWidth = w * u; ctx.strokeStyle = c; ctx.stroke(); }
+  label(`${nice >= 1000 ? `${nice / 1000} km` : `${nice} m`}   ↑ N`, x, y - 7 * u, 13, 'left');
+}
+
+let headroom = 34; // height at the top of the map that is covered by boxes; kept clear when zooming to something
+function fitBox([a, b, c, d]) {
+  if (page.solid) return page.solid.look([a, b, c, d]);
+  page.moved();
+  const u = dpr(), left = 26 * u, right = 112 * u, top = headroom * u, bottom = 66 * u, w = Math.max(40, canvas.width - left - right), h = Math.max(40, canvas.height - top - bottom);
+  view.s = Math.min(4 * u, w / Math.max(60, c - a), h / Math.max(60, d - b));
+  view.x = (a + c) / 2 + (right - left) / 2 / view.s; view.y = (b + d) / 2 + (top - bottom) / 2 / view.s;
+  draw();
+}
+function fit(list) { // without a list: every block and point, or else all data
+  const boxes = [...(list || blocks).map(b => b.box), ...(list ? [] : points.map(p => [...p.at, ...p.at]))], e = boxes.length ? join(boxes) : extent();
+  if (e) fitBox(e);
+}
+function zoom(k, at) {
+  if (page.solid) return page.solid.zoom(k);
+  const [x, y] = at || [view.x, view.y], s = Math.min(12, Math.max(0.005, view.s * k)), f = view.s / s;
+  view.x = x + (view.x - x) * f; view.y = y + (view.y - y) * f; view.s = s;
+  draw();
+}
+
+let inDegrees = false, lastAt = null; // the box with the place under the mouse: in the map's metres, or WGS84. A click on it changes that
+try { inDegrees = localStorage.getItem('uav-readout') === 'wgs84'; } catch { /* private window */ }
+function readout(at) {
+  const z = heightAt(...at), n = z === null ? null : geoidAt(...at), box = $('readout'), high = box.offsetHeight;
+  lastAt = at; box.hidden = false; box.title = `Click for ${inDegrees ? proj.name : 'WGS84'}`;
+  box.innerHTML = `<strong>${inDegrees ? 'WGS84' : esc(proj.name)}</strong><span>${inDegrees ? latLon(at, 6) : `E ${at[0].toFixed(0)}, N ${at[1].toFixed(0)}`}</span>${z === null ? '' : `<span>EH ${(z + n).toFixed(0)}&nbsp;m<span class="oh">, OH ${z.toFixed(0)}&nbsp;m</span></span>`}${page.value(at)}`;
+  if (box.offsetHeight !== high) draw(); // the scale bar stands on top of it
+}
+$('readout').addEventListener('click', () => { inDegrees = !inDegrees; try { localStorage.setItem('uav-readout', inDegrees ? 'wgs84' : ''); } catch { /* private window */ } if (lastAt) readout(lastAt); });
+function tap(at, on) { // on: a block hit in the 3D view
+  readout(at);
+  const p = points.map(p => ({ p, d: pixels(p.at, at) })).sort((a, b) => a.d - b.d)[0], near = p?.d < 22 ? p.p : null;
+  if ($('p-conv').hidden) return page.tap(at, near, on);
+  conv = near || { at }; showConvert(); // with the Convert tab open, every tap is a position to convert
+}
+
+const fingers = new Map();
+let moved = 0, held = false;
+canvas.addEventListener('pointerdown', e => {
+  if (e.button || page.solid) return;
+  canvas.setPointerCapture(e.pointerId);
+  if (!fingers.size) { moved = 0; held = !!page.grab?.(world(e)); }
+  fingers.set(e.pointerId, e);
+});
+canvas.addEventListener('pointermove', e => {
+  const old = fingers.get(e.pointerId);
+  if (page.solid) return;
+  if (!old) { if (e.pointerType === 'mouse') { readout(world(e)); page.hover(world(e)); } return; }
+  if (held) page.drag(world(e));
+  else if (fingers.size === 2) {
+    const other = [...fingers.values()].find(f => f.pointerId !== e.pointerId), dist = f => Math.hypot(f.clientX - other.clientX, f.clientY - other.clientY);
+    zoom(dist(e) / Math.max(1, dist(old)), page.pivot?.() || world({ clientX: (e.clientX + other.clientX) / 2, clientY: (e.clientY + other.clientY) / 2 }));
+  } else if (moved > 6) { const k = canvas.width / canvas.clientWidth / view.s; page.moved(); view.x -= (e.clientX - old.clientX) * k; view.y += (e.clientY - old.clientY) * k; draw(); }
+  moved += Math.hypot(e.clientX - old.clientX, e.clientY - old.clientY);
+  fingers.set(e.pointerId, e);
+});
+for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => {
+  if (!fingers.delete(e.pointerId) || fingers.size) return;
+  if (held) { held = false; page.drop(moved > 2 && type === 'pointerup'); } else if (type === 'pointerup' && moved <= 6) tap(world(e));
+});
+canvas.addEventListener('wheel', e => { e.preventDefault(); if (!page.solid) zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), world(e)); }, { passive: false });
+$('zall').addEventListener('click', () => fit());
+$('layer').addEventListener('click', () => { showPhoto = !showPhoto; $('layer').innerHTML = icon(showPhoto ? 'terrain' : 'photo'); const text = showPhoto ? 'Show the terrain' : 'Show the photo'; $('layer').setAttribute('aria-label', text); $('layer').dataset.tip = text; draw(); });
+new ResizeObserver(() => { const s = canvas.width; canvas.width = canvas.clientWidth * dpr(); canvas.height = canvas.clientHeight * dpr(); if (s) view.s *= Math.min(1.5, Math.max(0.67, canvas.width / s)); draw(); }).observe($('mapbox'));
+
+function reproject(old) { // the projection changed: move everything that is already loaded
+  if (sameCrs(old, proj)) return;
+  const go = p => proj.fromLonLat(...old.toLonLat(...p)), all = polys => polys.map(r => r.map(q => q.map(go)));
+  blocks = blocks.map(b => carry(makeBlock(b.name, all(b.polys), proj), b.takeoff ? { ...b, takeoff: go(b.takeoff) } : b));
+  points = points.map(p => ({ ...p, at: go(p.at) })); picked = blocks.find(b => b.name === picked?.name) || null; if (conv) conv = { ...conv, at: go(conv.at) };
+}
+// ---------- numbers for the controller ----------
+
+function controllerTable(drone, c, asl, above) { // c: {alt, offset, climb} from controller(). The names are the ones on DJI's screens
+  const row = (name, ...v) => `<tr><td>${name}</td>${v.map(x => `<td>${x === null ? '–' : x}</td>`).join('')}</tr>`, m = v => `${v}&nbsp;m`;
+  return drone === 'p4' ? `<table class="set"><thead><tr><th scope="col">GS RTK app</th><th scope="col"></th></tr></thead><tbody>${row('Height', m(c.alt))}${row('Relative Altitude', m(signed(c.offset)))}${row('RTH altitude', m(c.climb))}</tbody></table>`
+    : `<table class="set"><thead><tr><th scope="col">DJI Pilot 2</th><th scope="col">ALT mode</th><th scope="col">ASL mode</th></tr></thead><tbody>${row('Flight Route Altitude', m(c.alt), m(Math.round(asl)))}${row('Target Surface to Takeoff Point', m(signed(c.offset)), null)}${row('Flight Route to Target Surface', null, m(above))}${row('Safe Takeoff Altitude', m(c.climb), m(c.climb))}${row('RTH Altitude', m(c.climb), m(c.climb))}</tbody></table>`;
+}
+
+const tooOld = !window.DecompressionStream || !window.CompressionStream || !window.OffscreenCanvas;
