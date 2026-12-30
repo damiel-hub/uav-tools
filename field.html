@@ -30,7 +30,7 @@ header nav{flex:1}nav button{min-height:50px;padding:6px 8px}
 #chip{position:absolute;left:10px;top:calc(10px + env(safe-area-inset-top));max-width:calc(100% - 76px);padding:5px 11px;border-radius:9px;font-size:14px;line-height:1.4}
 #chip .sel{display:flex;align-items:center;margin:-5px -11px 0 0}#mapbox #chip button{border:0;background:none;min-height:44px;padding:0}#chip [data-open]{display:flex;gap:6px;font-size:17px;font-weight:700;white-space:nowrap}#chip [data-open] span:first-child{overflow:hidden;text-overflow:ellipsis}#chip [data-open] span+span{flex:none}#mapbox #chip [data-drop]{flex:none;width:44px;min-width:44px}
 .head [data-drop]{flex:none;width:44px;min-width:44px;padding:0;margin:-6px -8px -6px 0;border:0;background:none}
-.seg{display:grid;grid-template-columns:1fr 1fr}.seg button{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.seg button:first-child{border-radius:7px 0 0 7px}.seg button:last-child{border-radius:0 7px 7px 0;border-left:0}.seg button[aria-pressed=true]{background:var(--act);color:#fff;border-color:var(--act);font-weight:700}
+.seg{display:grid;grid-template-columns:auto minmax(0,1fr)}.seg button{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.seg button:first-child{border-radius:7px 0 0 7px}.seg button:last-child{border-radius:0 7px 7px 0;border-left:0}.seg button[aria-pressed=true]{background:var(--act);color:#fff;border-color:var(--act);font-weight:700}
 .tiles{grid-template-columns:1fr 1fr}.tiles b{font-size:29px}.tiles b small{font-size:16px}.tiles span{font-size:13.5px}
 .acc{padding:1px 8px;border-radius:99px;font-size:13.5px;white-space:nowrap;font-weight:600;color:var(--k);background:var(--f)}
 .box dl{grid-template-columns:6em 1fr;font-size:15px;gap:0}.box dt,.box dd{border-top:1px solid var(--line);padding:5px 0;min-height:40px;display:flex;align-items:center}.box dd.copy button{border:0;background:none;color:var(--act);min-width:46px;min-height:42px;padding:0}
@@ -41,7 +41,7 @@ header nav{flex:1}nav button{min-height:50px;padding:6px 8px}
 #credit{position:absolute;right:76px;bottom:0;font-size:11px;line-height:1.5;padding:0 5px;background:#fffc;border-radius:4px;pointer-events:none}
 .box input,.box select{background:var(--bg)}#block{font-size:18px;font-weight:700}
 summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;color:var(--act)}summary::before{content:"";width:8px;height:8px;border:solid var(--act);border-width:0 2px 2px 0;transform:rotate(-45deg);flex:none}details[open]>summary::before{transform:rotate(45deg)}
-#way{display:flex;align-items:center;gap:14px}#way .big{flex:1}#way .dial{width:86px;min-height:96px;flex:none;flex-direction:column;border:0;background:none;padding:0;font-size:13px;line-height:1.3;color:var(--act)}#dial{width:72px;height:72px;pointer-events:none}
+#way{display:flex;align-items:center;gap:14px}#way .big{flex:1;white-space:nowrap}#way .dial{width:86px;min-height:96px;flex:none;flex-direction:column;border:0;background:none;padding:0;font-size:13px;line-height:1.3;color:var(--act)}#dial{width:72px;height:72px;pointer-events:none}
 #plist td{padding:3px 5px}#plist td button{min-height:42px;min-width:58px;justify-content:flex-start;text-align:left}
 @media(orientation:landscape){body{grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(0,1fr)}#grip{display:none}body.full{grid-template:minmax(0,1fr)/minmax(0,1fr)}body.full #panel{display:none}}
 </style>
@@ -69,6 +69,7 @@ summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;c
       <button id="t-here" role="tab" type="button" aria-controls="p-here" aria-selected="true">Here</button>
       <button id="t-find" role="tab" type="button" aria-controls="p-find" aria-selected="false">Points</button>
       <button id="t-fly" role="tab" type="button" aria-controls="p-fly" aria-selected="false">Flight</button>
+      <button id="t-calc" role="tab" type="button" aria-controls="p-calc" aria-selected="false">Convert</button>
     </nav>
     <div><input id="files" type="file" multiple><label class="btn ib" for="files" data-icon="plus" aria-label="Add files" title="Add files"></label></div>
   </header>
@@ -76,26 +77,24 @@ summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;c
   <div id="scroll">
     <section id="p-here" role="tabpanel" aria-labelledby="t-here">
       <div id="start" class="box" hidden><h2>Add the field package</h2><p>The .fieldpack file that the planner made. After that everything works without a network.</p><label class="btn main" for="files">Add files</label></div>
+      <button id="savehere" type="button" hidden>Save my position as a mark</button>
       <div id="here" class="box"></div>
-      <button id="stop" type="button" style="justify-self:start" hidden>Stop location</button>
       <div id="data" class="sub mut" hidden></div>
     </section>
     <section id="p-find" role="tabpanel" aria-labelledby="t-find" hidden>
+      <button id="savemark" class="main" type="button" hidden>Save as a mark</button>
       <div id="place" class="box" hidden></div>
-      <details id="base" class="box" hidden><summary>RTK base station, EH ↔ OH</summary>
-        <div class="card">
-          <div class="two">
-            <label class="f">EH, ellipsoidal (m)<input id="eh" type="number" inputmode="decimal" step="any"></label>
-            <label class="f">OH, sea level (m)<input id="oh" type="number" inputmode="decimal" step="any"></label>
-          </div>
-          <p id="nout" class="mut"></p>
-          <label class="f">Antenna height above the mark (m)<input id="mast" type="number" inputmode="decimal" step="any"></label>
-          <div id="bout"></div>
-        </div></details>
+      <div id="mark" class="box" hidden>
+        <label class="f">Name of the mark<input id="mname" maxlength="60" autocomplete="off" enterkeyhint="done"></label>
+        <label class="f">Note<input id="mnote" maxlength="200" autocomplete="off" enterkeyhint="done"></label>
+        <div class="row"><button id="mshare" type="button">Share</button><button id="mdel" type="button" class="push">Delete</button></div>
+      </div>
       <div id="list" class="box">
         <input id="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Name or coordinates" aria-label="Find a point by its name, or a place by its coordinates">
+        <div id="which" class="seg" role="group" aria-label="Points to show" hidden><button type="button" data-which="all" aria-pressed="true">All points</button><button type="button" data-which="marks" aria-pressed="false">Marks</button></div>
         <table id="plist"></table>
         <p id="none" class="mut" hidden></p>
+        <button id="shareall" type="button" hidden>Share all marks</button>
       </div>
     </section>
     <section id="p-fly" role="tabpanel" aria-labelledby="t-fly" hidden>
@@ -104,10 +103,28 @@ summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;c
         <div id="startat"></div>
         <div class="two">
           <label class="f">Block to fly<select id="block"></select></label>
-          <label class="f">Takeoff height from<select id="from"><option value="dem">DEM + geoid</option><option value="gps">Phone GPS</option><option value="own">Typed in</option></select></label>
+          <label class="f">Takeoff height from<select id="from"><option value="gps">Phone GPS</option><option value="dem">DEM</option><option value="own">Typed in</option></select></label>
         </div>
         <label class="f" id="ownbox" hidden>EH (ellipsoidal height) of the takeoff point in m, for example from the drone's RTK<input id="own" type="number" inputmode="decimal" step="any"></label>
         <div id="set" class="card"></div>
+      </div>
+    </section>
+    <section id="p-calc" role="tabpanel" aria-labelledby="t-calc" hidden>
+      <div class="box">
+        <label class="f">Point name or coordinates, or tap the map<input id="cq" type="search" enterkeyhint="done" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="23 58 26.4  120 58 55.2"></label>
+        <div id="hits" class="row" hidden></div>
+        <div id="cres"></div>
+      </div>
+      <div class="box">
+        <div class="two">
+          <label class="f">EH, ellipsoidal (m)<input id="eh" type="number" inputmode="decimal" step="any"></label>
+          <label class="f">OH, sea level (m)<input id="oh" type="number" inputmode="decimal" step="any"></label>
+        </div>
+        <p id="nout" class="mut"></p>
+      </div>
+      <div class="box"><h2>RTK base station</h2>
+        <label class="f">Antenna height above the mark (m)<input id="mast" type="number" inputmode="decimal" step="any"></label>
+        <div id="bout"></div>
       </div>
     </section>
   </div>

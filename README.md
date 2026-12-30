@@ -73,9 +73,11 @@ After that it opens without a network. Send the `.fieldpack` from the planner to
 
 ## The phone app
 
-- **Here** is about where you stand: the two heights and your coordinates. **Stop location** is at the end of it.
-- **Points** finds things. Tap a point in the list or on the map, tap any other place, or type a name or coordinates in the box. Its card shows the distance, the heights and the coordinates. For the RTK base station, open the line below the card.
-- **Flight** has the numbers for the controller, from where you stand or from the selected place.
+- **Here** is about where you stand: the two heights and your coordinates.
+- **Points** finds things. Tap a point in the list or on the map, tap any other place, or type a name or coordinates in the box. Its card shows the distance, the direction, the heights and the coordinates.
+- **Marks** are places you save yourself: **Save as a mark** on the card of a place, or **Save my position as a mark** under **Here**. They are pink on the map. Give them a name and a note, share one as text with a map link, or share all of them as a CSV file that UAV Planner, UAV Field, QGIS and Excel can open. A mark from the phone keeps its GPS error; it is not a surveyed point. Marks stay on the phone until you delete them, also when you remove the package, but they are lost if the browser data is cleared, so share them at the end of the day.
+- **Flight** has the numbers for the controller, from where you stand or from the selected place. Where you stand, the takeoff height comes from the phone; for another place it comes from the DEM. You can choose another source or type the height.
+- **Convert** takes a point name, coordinates in any form, or a tap on the map. It gives the coordinates in the other forms, turns EH into OH and back, and has the numbers for the RTK base station.
 - Only one thing is selected at a time. The **✕** on the map or on the card lets go of it, and the dashed line goes, too. Tapping the same place again does the same.
 
 ## The map on the phone

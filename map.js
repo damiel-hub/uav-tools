@@ -197,7 +197,7 @@ const nameList = list => list.length > 3 ? `${list.slice(0, 2).map(b => b.name).
 const takeoffName = s => `Takeoff ${s.list.length === blocks.length && s.list.length > 1 ? 'for all' : nameList(s.list)}`;
 function drawPoints(target, all) { // all: with their names, as far as there is room
   const u = dpr();
-  for (const p of points) { const [X, Y] = scr(p.at); spot(p.at, p === target ? 8 : 5, p.start ? '#111' : '#ffe14d', p.start ? '#fff' : '#111', p === target ? 3 : 1.5); if (p === target || view.s > 0.18 * u || all && !taken.some(t => t[0] < X + 40 * u && t[2] > X + 6 * u && t[1] < Y && t[3] > Y - 16 * u)) label(p.name, X + 9 * u, Y - 6 * u, p === target ? 15 : 13, 'left'); }
+  for (const p of points) { const [X, Y] = scr(p.at); spot(p.at, p === target ? 8 : 5, p.mark ? '#d81b7a' : p.start ? '#111' : '#ffe14d', p.mark || p.start ? '#fff' : '#111', p === target ? 3 : 1.5); if (p === target || view.s > 0.18 * u || all && !taken.some(t => t[0] < X + 40 * u && t[2] > X + 6 * u && t[1] < Y && t[3] > Y - 16 * u)) label(p.name, X + 9 * u, Y - 6 * u, p === target ? 15 : 13, 'left'); }
 }
 function drawConv(named = true) { if (conv && !$('p-conv').hidden) { spot(conv.at, 7, '#fff', '#111'); if (named) { const [x, y] = scr(conv.at); label(conv.name || 'This position', x, y - 13 * dpr()); } } }
 function drawScale() { // north is up
