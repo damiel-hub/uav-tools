@@ -567,8 +567,9 @@ async function optimise() { // the same ground with fewer flights
   if (!now.length) { remarks = [`Nothing to put together${why ? `: ${why}` : ''}.`]; return recompute(); }
   const more = ground(q.list) - ground(was), gone = new Map(now.flatMap(n => n.from.map(r => [r.block, n]))), done = new Set();
   for (const n of now) if (blocks.some(b => b.name === n.name && !gone.has(b))) n.block.name = freeNames(n.name)[0];
+  const moved = now.filter(r => r.moved).map(r => r.block);
   overlay = 'cover';
-  change(blocks.flatMap(b => { const n = gone.get(b); if (!n) return [b]; if (done.has(n)) return []; done.add(n); return [n.block]; }), now[0].block, '', `${was.length} flights became ${q.list.length}: ${sum(q.list)} instead of ${sum(was)} min${was.some(r => r.trip.open) ? ', without the way' : ''}${more >= 0.1 ? `, and ${more.toFixed(1)} ha more on ${ENOUGH}+ photos` : ''}.${why ? ` The rest stays: ${why}.` : ''}`);
+  change(blocks.flatMap(b => { const n = gone.get(b); if (!n) return [b]; if (done.has(n)) return []; done.add(n); return [n.block]; }), now[0].block, '', `${was.length} flights became ${q.list.length}: ${sum(q.list)}${was.some(r => r.trip.flights === Infinity) ? '' : ` instead of ${sum(was)}`} min${was.some(r => r.trip.open) ? ', without the way' : ''}${more >= 0.1 ? `, and ${more.toFixed(1)} ha more on ${ENOUGH}+ photos` : ''}.${moved.length ? ` One flight has one takeoff point, so look at where ${nameList(moved)} ${moved.length > 1 ? 'take' : 'takes'} off now.` : ''}${why ? ` The rest stays: ${why}.` : ''}`);
   fit(now.map(n => n.block));
 }
 page.tap = (at, near, on) => { // on: the block that was hit in the 3D view

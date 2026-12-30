@@ -156,18 +156,22 @@ async function fewerFlights(list, o, tell = async () => {}) { // list: planned b
     if (++e.at === WIDER.length) return no('some places would lose photos');
     if (!e.polys) {
       if (['height', 'side', 'front', 'speed'].some(k => p[k] !== q[k])) return no('they have different numbers set by hand');
-      if (p.takeoff && q.takeoff && span(p.takeoff, q.takeoff) > 50) return no('they have different takeoff points');
       if (Math.max(a.lo, b.lo) > Math.min(a.hi, b.hi)) return no('no height suits both');
       if (a.route.seconds + b.route.seconds > o.air * 60) return no('one battery is not enough');
       try { e.polys = joined(p, q); } catch { return false; } // too far apart
       if (e.polys[0].length > 1) return false; // a hole between them
     }
     const name = [...a.name.split('+'), ...b.name.split('+')].sort((x, y) => x.localeCompare(y, 'en', { numeric: true })).join('+'), by = WIDER[e.at], n = carry(makeBlock(name, by ? [[grown(e.polys[0][0], by)]] : e.polys, proj), p);
-    let m; try { Object.assign(n, { file: undefined, kept: undefined, told: undefined, dir: undefined, takeoff: p.takeoff || q.takeoff, rth: higher(p.rth, q.rth) }); m = addMission(plan(n, o), o); if (m.home?.climb < m.home?.need) { n.rth = undefined; m = addMission(plan(n, o), o); } /* the way of both needs more than what was set by hand */ } catch { return no('no height suits both'); }
+    const from = [...a.from || [a], ...b.from || [b]], starts = from.map(r => r.block.takeoff).filter((s, i, l) => s && l.findIndex(t => t && span(s, t) < 1) === i); // the takeoff points of all of them: one flight has one, and the quickest is taken
+    Object.assign(n, { file: undefined, kept: undefined, told: undefined, dir: undefined, takeoff: undefined });
+    let m; try {
+      const one = plan(n, o), at = takeoff => { const fly = rth => addMission({ ...one, block: { ...n, takeoff, rth } }, o), r = fly(higher(p.rth, q.rth)); return r.home?.climb < r.home?.need ? fly(undefined) : r; }; // the way of both can need more than what was set by hand
+      m = (starts.length ? starts : [undefined]).map(at).reduce((x, y) => !x.home?.error === !y.home?.error ? y.trip.minutes < x.trip.minutes ? y : x : x.home?.error ? y : x);
+    } catch { return no('no height suits both'); }
     if (!m.ok || m.near || m.h > m.hi || m.route.outside || m.unseen.length) return no('no height suits both');
     if (m.trip.flights > 1 || m.trip.open && m.trip.minutes > o.air * 0.85) return no('one battery is not enough'); // without a takeoff point, some of it is kept for the way
-    const two = a.trip.minutes + b.trip.minutes;
-    e.m = Object.assign(m, { from: [...a.from || [a], ...b.from || [b]] }); e.save = two - m.trip.minutes;
+    const two = [a, b].reduce((s, r) => s + (r.trip.flights < Infinity ? r.trip.minutes : 2 * o.air), 0); // a takeoff point that is too far away counts as two batteries
+    e.m = Object.assign(m, { from, moved: starts.length > 1 }); e.save = two - m.trip.minutes;
     return e.save > two * 0.1; // for less it is not worth a change
   };
   const add = (a, b) => { if (!common(grow(a.block.box, NEXT_TO), b.block.box)) return; const e = { a, b, at: -1 }; if (wider(e)) queue.push(e); };
