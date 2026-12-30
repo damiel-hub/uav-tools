@@ -109,6 +109,26 @@ async function readLayer(d, box, tell = () => {}) { // the part of a DEM file in
   return z.some(v => v) ? { name: d.name, res: d.res, made: d.made, kind: d.kind, x0, y1, w, h, z } : null;
 }
 
+let wides = [];             // whole DEMs in coarse cells, for those too large to keep in 2 m cells: only to look around on the map, never for flight heights. {name, x0, y1, w, h, cell, step, base, z, src, dems}
+const WIDE = 8e6;           // cells in one of them; all of Taiwan then has cells of 100 m
+async function readWide(d, tell = () => {}) {
+  const { t } = d, l = t.levels[0], unit = t.geographic ? 111320 : 1, ok = good(t, l), k = Math.max(1, Math.ceil(Math.sqrt(l.w * l.h / WIDE))), w = Math.ceil(l.w / k), h = Math.ceil(l.h / k), z = new Uint16Array(w * h), of = v => Math.max(1, Math.round((v - BASE) / STEP));
+  const put = s => { for (let r = Math.ceil(s.r / k); r * k < s.r + s.h; r++) for (let c = Math.ceil(s.c / k); c * k < s.c + s.w; c++) { const v = s.data[(r * k - s.r) * s.tw + c * k - s.c]; if (ok(v) && v > 0) z[r * w + c] = of(v); } }; // every k-th cell is plenty for a picture; without the sea, so the coast shows
+  if (l.th < k) for (let r = 0, next = 0; r < h; r = next) { next = Math.min(h, r + 16); const rows = []; for (let q = r; q < next; q++) rows.push((async () => { for await (const s of readTiles(t, l, [0, q * k, l.w, q * k + 1])) put(s); })()); await Promise.all(rows); if (!(r & 255)) tell(`Reading ${d.name} for the overview: ${Math.round(r / h * 100)}%`); }
+  else { let turn = performance.now(); for await (const s of readTiles(t, l, [0, 0, l.w, l.h])) { put(s); if (performance.now() - turn > 60) { tell(`Reading ${d.name} for the overview: ${Math.min(99, Math.round(s.r / l.h * 100))}%`); await new Promise(f => setTimeout(f)); turn = performance.now(); } } }
+  const looks = { name: d.name, base: BASE, step: STEP, sparse: true, dems: [{ add: 0, res: d.res }] };
+  if (sameCrs(d.crs, proj) && Math.abs(l.res[0] - l.res[1]) < 1e-6 * l.res[0]) return { ...looks, x0: t.x0, y1: t.y1, w, h, cell: l.res[0] * k, z, src: new Uint8Array(w * h) };
+  const [a, b, c, e] = outline(d), cell = Math.max(l.res[1] * k * unit, Math.sqrt((c - a) * (e - b) / WIDE)), W = Math.ceil((c - a) / cell), H = Math.ceil((e - b) / cell), out = new Uint16Array(W * H), S = 32; // another projection
+  const there = (i, j) => { const p = proj.toLonLat(a + i * cell, e - j * cell), q = d.crs ? d.crs.fromLonLat(...p) : p; return [(q[0] - t.x0) / l.res[0] / k, (t.y1 - q[1]) / l.res[1] / k]; };
+  for (let j0 = 0; j0 < H; j0 += S) for (let i0 = 0; i0 < W; i0 += S) {
+    const [p, q, r, s] = [there(i0, j0), there(i0 + S, j0), there(i0, j0 + S), there(i0 + S, j0 + S)];
+    for (let j = j0; j < Math.min(H, j0 + S); j++) for (let i = i0; i < Math.min(W, i0 + S); i++) { const u = (i - i0 + 0.5) / S, v = (j - j0 + 0.5) / S, m = n => (p[n] * (1 - u) + q[n] * u) * (1 - v) + (r[n] * (1 - u) + s[n] * u) * v, x = Math.floor(m(0)), y = Math.floor(m(1)); if (x >= 0 && y >= 0 && x < w && y < h) out[j * W + i] = z[y * w + x]; }
+  }
+  return { ...looks, x0: a, y1: e, w: W, h: H, cell, z: out, src: new Uint8Array(W * H) };
+}
+const wideBox = g => [g.x0, g.y1 - g.h * g.cell, g.x0 + g.w * g.cell, g.y1];
+function wideAt(x, y) { for (const g of wides) { const c = Math.floor((x - g.x0) / g.cell), r = Math.floor((g.y1 - y) / g.cell); if (c >= 0 && r >= 0 && c < g.w && r < g.h && g.z[r * g.w + c]) return g.base + g.z[r * g.w + c] * g.step; } return null; }
+
 function compose(layers, around) { // all layers on top of each other: the terrain G. around: what to keep when everything together would be too much
   if (!layers.length) return null;
   const list = [...layers].sort(rank), all = join(list.map(boxOf)), [x0, y0, x1, y1] = cellsIn(all) <= MOST_CELLS || !around ? all : common(all, around.map(v => Math.round(v / CELL) * CELL)) || boxOf(list[0]), w = Math.round((x1 - x0) / CELL), h = Math.round((y1 - y0) / CELL);
@@ -271,4 +291,4 @@ async function openPack(buf) { // sets projection, terrain, geoid and photo, and
   setAnchor();
   return head;
 }
-function setAnchor() { if (G) anchor = proj.toLonLat(G.x0 + G.w * G.cell / 2, G.y1 - G.h * G.cell / 2); }
+function setAnchor() { if (!G && wides[0]) { const [a, b, c, d] = wideBox(wides[0]); anchor = proj.toLonLat((a + c) / 2, (b + d) / 2); } if (G) anchor = proj.toLonLat(G.x0 + G.w * G.cell / 2, G.y1 - G.h * G.cell / 2); }

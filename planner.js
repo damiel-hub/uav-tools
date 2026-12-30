@@ -27,6 +27,7 @@ const keep = { // what is kept in this browser
   terrain: async (...names) => { for (const l of layers) if (names.includes(l.name)) await store.set(`planner:dem:${l.name}`, l.z); await store.set('planner:terrain', { list: layers.map(({ z, ...l }) => l) }); }, // names: layers with new heights
   geoid: () => store.set('planner:geoid', GEO ? { ...GEO, crs: crsKey(GEO.crs) } : undefined),
   photo: () => store.set('planner:photo', photos || undefined),
+  wide: () => store.set('planner:wide', wides.length ? wides.map(({ src, ...g }) => g) : undefined),
 };
 const remember = () => keep.work().catch(() => {});
 const settingsOf = b => ({ side: b.side, front: b.front, dir: b.dir, speed: b.speed, kept: b.kept, told: b.told, rth: b.rth });
@@ -37,7 +38,7 @@ async function restore() {
   const w = await store.get('planner:work');
   if (w?.crs) proj = crsFrom(w.crs);
   const g = await store.get('planner:geoid'), t = await store.get('planner:terrain'); if (g) GEO = { ...g, crs: crsFrom(g.crs) };
-  photos = await store.get('planner:photo') || null;
+  photos = await store.get('planner:photo') || null; wides = (await store.get('planner:wide') || []).map(g => ({ ...g, src: new Uint8Array(g.z.length) }));
   if (t?.z) { layers = split(t); await keep.terrain(...layers.map(l => l.name)); } // kept by the first version, as one piece
   else layers = (await Promise.all((t?.list || []).map(async l => ({ ...l, z: await store.get(`planner:dem:${l.name}`) })))).filter(l => l.z?.length === l.w * l.h);
   if (w) {
@@ -58,16 +59,18 @@ function partOf(d) { // which part of a DEM to read: all of it when that is not 
   const near = around(), rest = layers.filter(l => l.name !== d.name).map(boxOf), base = near || rest.length ? join([...(near ? [near] : []), ...rest]) : null, own = outline(d);
   if (cellsIn(base ? join([base, own]) : own) <= MOST_CELLS) return own;
   if (base && cellsIn(base) <= MOST_CELLS) return base;
-  if (!near) throw new Error(`${d.name} covers a very large area. Add your flight blocks too, and only the part around them is loaded`);
+  if (!near) return null; // nothing planned yet: the overview is enough
   if (cellsIn(near) > MOST_CELLS) throw new Error('The blocks are too far apart to load in one go. Plan them in separate groups');
   return near;
 }
 const enough = d => { const l = layers.find(l => l.name === d.name), want = around() && common(around(), outline(d)); return !!l && (!want || within(want, boxOf(l), 5 * CELL)); }; // is everything around the blocks read
 async function loadTerrain() { // reads what is missing
   const fresh = [];
+  for (const d of demFiles) if (cellsIn(outline(d)) > MOST_CELLS && !wides.some(g => g.name === d.name)) try { wides.push(await readWide(d, tell)); shadeOf = ''; await quietly(keep.wide()); } catch (e) { problems.push(`${d.name}: ${e.message}`); }
   for (const d of [...demFiles].sort(rank)) if (!enough(d)) {
     try {
-      const l = await readLayer(d, partOf(d), tell), old = layers.find(l => l.name === d.name);
+      const part = partOf(d); if (!part) continue;
+      const l = await readLayer(d, part, tell), old = layers.find(l => l.name === d.name);
       if (l) { layers = [...layers.filter(l => l !== old), old ? { ...l, kind: old.kind, first: old.first } : l]; fresh.push(d.name); } else if (!old) { demFiles = demFiles.filter(f => f !== d); problems.push(`${d.name} has no data around your blocks`); }
     } catch (e) { problems.push(e.message); }
   }
@@ -106,13 +109,14 @@ async function take(list, want) { // want: the kind the user chose, or nothing
     if (geoid) { tell(`Reading ${geoid.name}…`); GEO = await readGeoid(geoid); await quietly(keep.geoid()); added.push(`${geoid.name} (geoid)`); if (layers.some(l => l.kind === 'eh')) await relay(); }
     if (dems.length) {
       const other = d => !dems.some(n => n.name === d.name); // the same name again replaces the old one
-      demFiles = [...demFiles.filter(other), ...dems]; layers = layers.filter(other);
-      if (!layers.length) { const d = [...dems].sort(rank)[0], before = proj; proj = d.crs || localCrs(d.t.x0 + d.t.levels[0].w * d.t.res[0] / 2, d.t.y1 - d.t.levels[0].h * d.t.res[1] / 2); reproject(before); } // the first DEM decides the projection
+      demFiles = [...demFiles.filter(other), ...dems]; layers = layers.filter(other); wides = wides.filter(other);
+      if (!layers.length) { const d = [...dems].sort(rank)[0], before = proj; proj = d.crs || localCrs(d.t.x0 + d.t.levels[0].w * d.t.res[0] / 2, d.t.y1 - d.t.levels[0].h * d.t.res[1] / 2); reproject(before); if (!sameCrs(before, proj)) wides = []; } // the first DEM decides the projection
     }
     const fresh = await loadTerrain();
     if (dems.length && !fresh.length) await relay();
     const close = [...layers].sort(rank).filter(l => l.res < 10);
-    added.push(...dems.filter(d => fresh.includes(d.name)).map(d => `${d.name} (terrain)`));
+    added.push(...dems.filter(d => fresh.includes(d.name) || wides.some(g => g.name === d.name)).map(d => `${d.name} (terrain)`));
+    if (dems.some(d => wides.some(g => g.name === d.name))) remarks.push('It is large, so all of it is on the map as an overview, and in full detail only around your blocks. Right-click the map and draw a block to load the detail there');
     if (dems.length && close.length > 1) remarks.push(`Where the DEMs overlap, ${close[0].name} is used. Change that with Use first under Data`);
   } catch (e) { problems.push(e.message); }
   try { if (photo) { photos = await buildPhotos(photo, tell); photoName = photo.name; await quietly(keep.photo()); added.push(`${photo.name} (photo)`); } } catch (e) { problems.push(`${photo.name}: ${e.message}`); }
@@ -126,7 +130,7 @@ async function usePack(f) { // adds what is in the package to what is already he
   const old = { G, GEO, photos, proj }, head = await openPack(await f.arrayBuffer()), now = Date.now(), parts = [G && 'terrain', GEO && 'geoid', photos && 'photo'].filter(Boolean);
   shadeOf = ''; reproject(old.proj);
   if (!GEO || old.GEO?.name === GEO.name) GEO = old.GEO || GEO; // the package only holds the part of the geoid around its area
-  if (!sameCrs(old.proj, proj) && layers.length) { remarks.push('The package uses another map projection, so it replaced the earlier terrain'); layers = []; demFiles = []; }
+  if (!sameCrs(old.proj, proj) && layers.length) { remarks.push('The package uses another map projection, so it replaced the earlier terrain'); layers = []; demFiles = []; wides = []; }
   const packed = G ? split(G) : [];
   for (const [i, l] of packed.entries()) { l.made ??= now - i; const mine = layers.find(m => m.name === l.name); layers = [...layers.filter(m => m !== mine), mine ? fuse(mine, l) : l]; } // packages of the first version do not say how old their DEMs are
   await relay(...packed.map(l => l.name));
@@ -144,8 +148,8 @@ function showData() {
   const at = picked ? middle(picked) : blocks[0] ? middle(blocks[0]) : G && [G.x0 + G.w * G.cell / 2, G.y1 - G.h * G.cell / 2], own = at && GEO && inGrid(GEO, ...at), egm = at && inGrid(EGM, ...at);
   $('data').innerHTML = [
     part('dem', 'Terrain (DEM)', G ? `${(G.w * G.cell / 1000).toFixed(1)} × ${(G.h * G.cell / 1000).toFixed(1)}&nbsp;km, ${esc(proj.name)}.${G.dems.length > 1 ? ' The upper one is used first, the others fill its gaps.' : ''}` : 'GeoTIFF. Use the newest one you have: all heights come from it.',
-      (G?.dems || []).map((d, i) => line(d.name, `${d.res} m cells${d.add ? `, ${d.add} m added for trees` : ''}${d.part ? ', part of it from a package' : ''}`,
-        i ? btn('↑', `data-first="${esc(d.name)}" title="Use this one first" aria-label="Use ${esc(d.name)} first"`) : '', `<select data-kind="${esc(d.name)}" aria-label="Heights in ${esc(d.name)}"><option value="oh"${d.kind === 'eh' ? '' : ' selected'}>OH</option><option value="eh"${d.kind === 'eh' ? ' selected' : ''}>EH</option></select>`, off(`data-out="${esc(d.name)}"`, d.name))).join('')),
+      (G?.dems || []).map((d, i) => line(d.name, `${d.res} m cells${d.add ? `, ${d.add} m added for trees` : ''}${d.part ? ', part of it from a package' : ''}${wides.some(g => g.name === d.name) ? ', in detail only around your blocks' : ''}`,
+        i ? btn('↑', `data-first="${esc(d.name)}" title="Use this one first" aria-label="Use ${esc(d.name)} first"`) : '', `<select data-kind="${esc(d.name)}" aria-label="Heights in ${esc(d.name)}"><option value="oh"${d.kind === 'eh' ? '' : ' selected'}>OH</option><option value="eh"${d.kind === 'eh' ? ' selected' : ''}>EH</option></select>`, off(`data-out="${esc(d.name)}"`, d.name))).join('') + wides.filter(g => !G?.dems.some(d => d.name === g.name)).map(g => line(g.name, 'overview only. Right-click the map and draw a block to load the detail', off(`data-out="${esc(g.name)}"`, g.name))).join('')),
     part('geoid', 'Geoid model', GEO ? own === null ? 'It does not cover your blocks, so EGM96 is used there.' : '' : `GeoTIFF. Without one, EGM96 is used${egm ? ` (${egm.toFixed(2)}&nbsp;m here)` : ''}, which is 1 to 2&nbsp;m off. For Taiwan: TWHyGEO2014.`, GEO ? line(GEO.name, own ? `${own.toFixed(2)} m at ${picked ? picked.name : 'your data'}. EGM96: ${egm.toFixed(2)} m` : '', off('data-drop="geoid"', GEO.name)) : ''),
     part('blocks', 'Flight blocks', blocks.length ? '' : 'Shapefile (its .shp, .prj and .dbf together), KML or GeoJSON.', blocks.length ? line(count(blocks.length, 'block')[0], '', off('data-drop="blocks"', 'all blocks')) : ''),
     part('photo', 'Orthophoto', photos ? '' : 'GeoTIFF, only for the map.', photos ? line(photoName || 'Photo', '', off('data-drop="photo"', 'the orthophoto')) : ''),
@@ -160,7 +164,7 @@ $('data').addEventListener('click', async e => {
   if (!first && !out && !drop) return;
   problems = []; remarks = [];
   if (first) { const low = Math.min(0, ...layers.map(l => l.first || 0)) - 1; layers = layers.map(l => l.name === first ? { ...l, first: low } : l); await relay(); }
-  if (out) { layers = layers.filter(l => l.name !== out); demFiles = demFiles.filter(d => d.name !== out); await store.set(`planner:dem:${out}`, undefined); await relay(); }
+  if (out) { layers = layers.filter(l => l.name !== out); demFiles = demFiles.filter(d => d.name !== out); wides = wides.filter(g => g.name !== out); await quietly(keep.wide()); await store.set(`planner:dem:${out}`, undefined); await relay(); }
   if (drop === 'geoid') { GEO = null; await keep.geoid(); if (layers.some(l => l.kind === 'eh')) await relay(); }
   if (drop === 'photo') { photos = null; photoName = ''; await keep.photo(); }
   if (drop === 'blocks') { snapshot(); blocks = []; picked = null; }
@@ -207,12 +211,15 @@ function pointCheck() { // points measured with GNSS show whether the terrain is
   const all = points.filter(p => p.eh !== undefined).flatMap(p => { const z = heightAt(...p.at), n = geoidAt(...p.at); return z === null || n === null ? [] : [{ d: z + n - p.eh, n }]; }).sort((a, b) => a.d - b.d), m = all[all.length >> 1];
   return all.length > 2 && Math.abs(m.n) > 12 && Math.abs(Math.abs(m.d) - Math.abs(m.n)) < 5 ? [`At ${all.length} measured points the terrain is ${Math.abs(m.d).toFixed(1)} m ${m.d > 0 ? 'higher' : 'lower'} than measured. That is the geoid height, so the DEM or the points are in the other height system`] : [];
 }
+let asked = '';                   // around what the terrain was looked for last
 async function recompute(added = '') {
   const id = ++runId, o = readOptions();
   if (typeof o === 'string') return say([o]);
+  const want = demFiles.length && String(around()); // a block was drawn or moved to where the terrain has not been read yet
+  if (want && want !== asked) { asked = want; if (around() && demFiles.some(d => !enough(d))) { await loadTerrain(); if (id !== runId) return; } }
   $('optsum').innerHTML = `Settings${[DRONES[o.drone].name, `${o.clear} m safe distance`, `${o.gsd} cm`, `${o.side}/${o.front}% overlap`].map(t => `<span>${esc(t)}</span>`).join('')}`;
   const good = [], failed = new Map(), errors = [...problems, ...(G?.odd || []), ...(G ? pointCheck() : [])], todo = G ? blocks.filter(b => b.t?.clear !== o.clear || b.t.of !== G) : [];
-  if (!G && blocks.length) errors.push('Add a DEM to get flight heights');
+  if (!G && blocks.length) errors.push(wides.length ? `Add ${wides[0].name} once more to load the detail around your blocks` : 'Add a DEM to get flight heights');
   for (const b of G ? blocks : []) {
     if (todo.length > 1 && todo.includes(b)) { tell(`Working on ${b.name}, ${todo.indexOf(b) + 1} of ${todo.length}…`); await new Promise(f => setTimeout(f)); if (id !== runId) return; }
     if (earlier && b.height === undefined && b.kept === undefined) try { const r = plan(b, { ...o, ...earlier }); b.kept = r.h + r.n; first = true; } catch { /* then the suggestion of now is used */ }
@@ -388,7 +395,7 @@ function showCard() {
 }
 
 function show() {
-  const empty = !blocks.length && !points.length && !G && !photos;
+  const empty = !blocks.length && !points.length && !G && !photos && !wides.length;
   if (!G) flat();
   $('welcome').hidden = !empty; $('save').hidden = empty; document.querySelector('header .btn').classList.toggle('main', empty);
   for (const [id, off] of [['csv', !rows.length], ['layer2', !rows.length], ['fly', !rows.length], ['pack', !blocks.length && !points.length], ['geo', !rows.some(r => r.near)], ['undo', !past.length], ['solid', !G]]) $(id).disabled = off;

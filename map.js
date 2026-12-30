@@ -103,29 +103,32 @@ function turned2d(paint) { ctx.save(); ctx.translate(canvas.width / 2, canvas.he
 const dpr = () => Math.min(2, devicePixelRatio || 1);
 const world = e => { const b = canvas.getBoundingClientRect(), k = canvas.width / b.width; return unscr((e.clientX - b.left) * k, (e.clientY - b.top) * k); };
 const pixels = (a, b) => page.solid ? page.solid.pixels(a, b) : Math.hypot(a[0] - b[0], a[1] - b[1]) * view.s / dpr(); // apart on screen, in CSS pixels
-const extent = () => { const list = [G && [G.x0, G.y1 - G.h * G.cell, G.x0 + G.w * G.cell, G.y1], photos && [photos.all[0], photos.all[1] - photos.all[3], photos.all[0] + photos.all[2], photos.all[1]], ...blocks.map(b => b.box), ...points.map(p => [...p.at, ...p.at])].filter(Boolean); return list.length ? join(list) : null; };
+const extent = () => { const list = [G && [G.x0, G.y1 - G.h * G.cell, G.x0 + G.w * G.cell, G.y1], photos && [photos.all[0], photos.all[1] - photos.all[3], photos.all[0] + photos.all[2], photos.all[1]], ...wides.map(wideBox), ...blocks.map(b => b.box), ...points.map(p => [...p.at, ...p.at])].filter(Boolean); return list.length ? join(list) : null; };
 const inMap = ([x, y]) => { const e = extent(); return !!e && x > e[0] - 500 && x < e[2] + 500 && y > e[1] - 500 && y < e[3] + 500; };
 
 const shade = document.createElement('canvas'), pen = shade.getContext('2d');
 let shadeOf = '';
 function hillshade(blank) { // blank: the colour where there is no terrain; 0 lets the layer below show
-  if (!G) { ctx.fillStyle = '#dfe2e4'; return ctx.fillRect(0, 0, canvas.width, canvas.height); }
+  if (!G && !wides.length) { ctx.fillStyle = '#dfe2e4'; return ctx.fillRect(0, 0, canvas.width, canvas.height); }
   const D = Math.hypot(canvas.width, canvas.height), wide = view.r ? D : canvas.width, high = view.r ? D : canvas.height, put = q => turned2d(() => ctx.drawImage(shade, (canvas.width - wide) / 2, (canvas.height - high) / 2, W * q, H * q)); // turned: a square that reaches into every corner, so spinning alone needs no new picture
-  const q = dpr() > 1 ? view.r && fingers.size > 1 ? 4 : 2 : 1, W = Math.ceil(wide / q), H = Math.ceil(high / q), key = [view.x, view.y, view.s, W, H, G.w, G.x0, blank].join(); // half resolution on phones keeps dragging smooth
+  const q = dpr() > 1 ? view.r && fingers.size > 1 ? 4 : 2 : 1, W = Math.ceil(wide / q), H = Math.ceil(high / q), key = [view.x, view.y, view.s, W, H, G?.w, G?.x0, blank, ...wides.map(g => g.name)].join(); // half resolution on phones keeps dragging smooth
   if (key === shadeOf) return put(q); // nothing moved: save the battery
   shadeOf = key; shade.width = W; shade.height = H;
-  pen.putImageData(relief(W, H, view.x - wide / 2 / view.s, view.y + high / 2 / view.s, q / view.s, blank), 0, 0);
+  const at = [W, H, view.x - wide / 2 / view.s, view.y + high / 2 / view.s, q / view.s], list = [...(G ? [G] : []), ...wides], img = relief(...at, list.length > 1 ? 0 : blank, list[0]);
+  for (const [i, g] of list.entries()) if (i) { const top = new Uint32Array(img.data.buffer), under = new Uint32Array(relief(...at, i < list.length - 1 ? 0 : blank, g).data.buffer); for (let k = 0; k < top.length; k++) if (!top[k]) top[k] = under[k]; } // the overview shows where the terrain ends
+  pen.putImageData(img, 0, 0);
   put(q);
 }
-function relief(W, H, left, top, m, blank = 0xffe4e2df) { // the terrain with light from the north-west, as a picture of W x H pixels of m metres
+const ground = () => G;
+function relief(W, H, left, top, m, blank = 0xffe4e2df, G = ground()) { // the terrain with light from the north-west, as a picture of W x H pixels of m metres
   const img = new ImageData(W, H), px = new Uint32Array(img.data.buffer), { z, src, w, h, cell } = G, add = G.dems.map(d => Math.round(d.add / G.step)), rough = G.dems.map(d => d.res >= 10);
   for (let j = 0; j < H; j++) {
     const r = Math.floor((G.y1 - top + j * m) / cell);
     for (let i = 0; i < W; i++) {
-      const c = Math.floor((left + i * m - G.x0) / cell), k = r * w + c, coarse = rough[src[k]], d = Math.max(coarse ? 10 : 1, Math.round(m / cell)); // slope over a wider distance on coarse terrain
+      const c = Math.floor((left + i * m - G.x0) / cell), k = r * w + c, coarse = rough[src[k]], d = Math.max(coarse && !G.sparse ? 10 : 1, Math.round(m / cell)); // slope over a wider distance on coarse terrain
       if (c < d || r < d || c >= w - d || r >= h - d || !z[k]) { px[j * W + i] = blank; continue; }
       const f = G.step / (2 * d * cell), at = q => z[q] ? z[q] - add[src[q]] : z[k] - add[src[k]], dx = (at(k + d) - at(k - d)) * f, dy = (at(k - d * w) - at(k + d * w)) * f;
-      const light = Math.max(0, (0.5 * dx - 0.5 * dy + 0.7071) / Math.sqrt(1 + dx * dx + dy * dy)), v = coarse ? 172 + 72 * light : 40 + 205 * light; // light from the north-west at 45 degrees
+      const light = Math.max(0, (0.5 * dx - 0.5 * dy + 0.7071) / Math.sqrt(1 + dx * dx + dy * dy)), v = G.sparse ? 95 + 150 * light : coarse ? 172 + 72 * light : 40 + 205 * light; // light from the north-west at 45 degrees
       px[j * W + i] = 0xff000000 | v << 16 | v << 8 | v;
     }
   }
@@ -194,7 +197,7 @@ function drawPoints(target, all) { // all: with their names, as far as there is 
 }
 function drawConv(named = true) { if (conv && !$('p-conv').hidden) { spot(conv.at, 7, '#fff', '#111'); if (named) { const [x, y] = scr(conv.at); label(conv.name || 'This position', x, y - 13 * dpr()); } } }
 function drawScale() { // north is up
-  const u = dpr(), nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].filter(m => m * view.s < 110 * u).pop() || 5, x = 14 * u, y = canvas.height - ($('readout').offsetHeight + 24) * u;
+  const u = dpr(), nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000].filter(m => m * view.s < 110 * u).pop() || 5, x = 14 * u, y = canvas.height - ($('readout').offsetHeight + 24) * u;
   for (const [w, c] of [[6, '#fff'], [3, '#111']]) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + nice * view.s, y); ctx.lineWidth = w * u; ctx.strokeStyle = c; ctx.stroke(); }
   label(`${nice >= 1000 ? `${nice / 1000} km` : `${nice} m`}${view.r ? '' : '   ↑ N'}`, x, y - 7 * u, 13, 'left');
 }
@@ -215,7 +218,7 @@ function fit(list) { // without a list: every block and point, or else all data
 }
 function zoom(k, at) {
   if (page.solid) return page.solid.zoom(k);
-  const [x, y] = at || [view.x, view.y], s = Math.min(12, Math.max(0.005, view.s * k)), f = view.s / s;
+  const [x, y] = at || [view.x, view.y], s = Math.min(12, Math.max(0.0012, view.s * k)), f = view.s / s;
   view.x = x + (view.x - x) * f; view.y = y + (view.y - y) * f; view.s = s;
   draw();
 }
@@ -234,9 +237,9 @@ let twist = null; // of two fingers: how far they have turned so far, and whethe
 let inDegrees = false, lastAt = null; // the box with the place under the mouse: in the map's metres, or WGS84. A click on it changes that
 try { inDegrees = localStorage.getItem('uav-readout') === 'wgs84'; } catch { /* private window */ }
 function readout(at) {
-  const z = heightAt(...at), n = z === null ? null : geoidAt(...at), box = $('readout'), high = box.offsetHeight;
+  const near = heightAt(...at), z = near ?? wideAt(...at), n = z === null ? null : geoidAt(...at), about = near === null ? '≈ ' : '', box = $('readout'), high = box.offsetHeight;
   lastAt = at; box.hidden = false; box.title = `Click for ${inDegrees ? proj.name : 'WGS84'}`;
-  box.innerHTML = `<span>${inDegrees ? latLon(at, 6) : metres(at, 0)}</span>${z === null ? '' : `<span>EH ${(z + n).toFixed(0)}&nbsp;m<span class="oh">, OH ${z.toFixed(0)}&nbsp;m</span></span>`}${page.value(at)}`;
+  box.innerHTML = `<span>${inDegrees ? latLon(at, 6) : metres(at, 0)}</span>${z === null ? '' : `<span>EH ${about}${(z + n).toFixed(0)}&nbsp;m<span class="oh">, OH ${z.toFixed(0)}&nbsp;m</span></span>`}${page.value(at)}`;
   if (box.offsetHeight !== high) draw(); // the scale bar stands on top of it
 }
 $('readout').addEventListener('click', () => { inDegrees = !inDegrees; try { localStorage.setItem('uav-readout', inDegrees ? 'wgs84' : ''); } catch { /* private window */ } if (lastAt) readout(lastAt); });

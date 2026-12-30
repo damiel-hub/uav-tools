@@ -33,6 +33,8 @@ A new DEM never changes a flight height by itself. When it suggests another one,
 
 Where several DEMs cover the same place, the finest one is used, and between equally fine ones the newer file. **Use first** under **Data** changes that.
 
+A DEM of more than about 170 km² is shown whole, as an overview in coarse cells. Flight heights never use the overview: around your blocks the file is read in full detail, also when you draw a new block somewhere else. After the page has been closed, add the file again before you do that. Blocks and points that lie too far apart have to be planned separately.
+
 ## How close and how high
 
 - **OH and EH:** OH is the height above sea level, EH the ellipsoidal height. Distances and photo detail are worked out with the heights of the DEM. A DEM is taken as OH unless its file name says EH; **Data** shows which, and there you can change it. The drone flies by EH, so for the display and the mission files the geoid height is added: EH = OH + geoid height. Add the geoid model of your country, or EGM96 is used.

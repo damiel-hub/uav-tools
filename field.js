@@ -166,7 +166,7 @@ page.tap = (at, near) => {
 page.turns = true;
 let scaled = '';
 function showScale() { // always there once the map has a place, also without a package
-  const on = !!proj && !!(extent() || me || conv), k = view.s / dpr(), nice = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].filter(m => m * k < 110).pop() || 2, up = $('readout').hidden ? 26 : 26 + $('readout').offsetHeight + 7;
+  const on = !!proj && !!(extent() || me || conv || layers.some(([l, on]) => on && l === 'sat')), k = view.s / dpr(), nice = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000].filter(m => m * k < 110).pop() || 2, up = $('readout').hidden ? 26 : 26 + $('readout').offsetHeight + 7;
   const text = `${nice >= 1000 ? `${nice / 1000} km` : `${nice} m`}${view.r ? '' : ' ↑ N'}`, now = [on, text, (nice * k).toFixed(1), up].join();
   if (now === scaled) return;
   scaled = now; $('scale').hidden = !on; $('scale').style.setProperty('--up', `${up}px`); $('scale').innerHTML = `<i style="width:${(nice * k).toFixed(1)}px"></i><span>${text}</span>`;
@@ -205,7 +205,10 @@ const has = k => k === 'photo' ? !!photos : k === 'dem' ? !!G : true;
 function showLayers() {
   $('layers').innerHTML = layers.map(([k, on], i) => `<div class="lay"><label><input type="checkbox" data-lay="${k}"${on ? ' checked' : ''}><span>${LAYERS[k]}${k === 'sat' ? '<small>needs a network</small>' : has(k) ? '' : '<small>not in the package</small>'}</span></label>${btn(icon('up'), `class="ib" data-up="${i}" aria-label="Move ${LAYERS[k]} up"${i ? '' : ' disabled'}`)}${btn(icon('down'), `class="ib" data-up="${i + 1}" aria-label="Move ${LAYERS[k]} down"${i < 2 ? '' : ' disabled'}`)}</div>`).join('') + '<p class="mut">The first one lies on top.</p>';
 }
-function layersChanged() { try { localStorage.setItem('uav-layers', JSON.stringify(layers)); } catch { /* private window */ } showLayers(); draw(); }
+function somewhere() { // satellite pictures alone: begin with a map of the country, not in the sea
+  if (!extent() && !me && !conv && proj && layers.some(([l, on]) => on && l === 'sat') && Math.hypot(view.x, view.y) < 1) { [view.x, view.y] = proj.fromLonLat(120.95, 23.7); view.s = Math.min(canvas.width / 260e3, canvas.height / 420e3); }
+}
+function layersChanged() { somewhere(); try { localStorage.setItem('uav-layers', JSON.stringify(layers)); } catch { /* private window */ } showLayers(); draw(); }
 function openLayers(on) { $('layers').hidden = !on; $('laybtn').setAttribute('aria-expanded', on); if (on) showLayers(); }
 
 const SOURCES = [ // the first one that covers the middle of the map
@@ -232,9 +235,12 @@ function drawSatellite() {
     let img = tile(src.url(z, x, y), true), k = 0;
     while (!img && k < 4 && z - k > 3) { k++; img = tile(src.url(z - k, x >> k, y >> k), false); } // while it loads, a part of a coarser one
     if (!img) continue;
-    const q = 256 >> k, p = corner(x, y), r = corner(x + 1, y), d = corner(x, y + 1); any = true;
-    ctx.setTransform((r[0] - p[0]) / 256, (r[1] - p[1]) / 256, (d[0] - p[0]) / 256, (d[1] - p[1]) / 256, p[0], p[1]);
-    ctx.drawImage(img, (x - (x >> k << k)) * q, (y - (y >> k << k)) * q, q, q, 0, 0, 256.6, 256.6);
+    const q = 256 >> k, m = z < 9 ? 8 : z < 12 ? 4 : 1, e = 1 / m; any = true; // far out a picture covers so much ground that it bends: draw it in pieces, or there are gaps
+    for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+      const p = corner(x + i * e, y + j * e), r = corner(x + (i + 1) * e, y + j * e), d = corner(x + i * e, y + (j + 1) * e), w = 256 * e;
+      ctx.setTransform((r[0] - p[0]) / w, (r[1] - p[1]) / w, (d[0] - p[0]) / w, (d[1] - p[1]) / w, p[0], p[1]);
+      ctx.drawImage(img, (x - (x >> k << k) + i * e) * q, (y - (y >> k << k) + j * e) * q, q * e, q * e, 0, 0, w + 0.6, w + 0.6);
+    }
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   for (const url of seen.keys()) { if (seen.size <= 220) break; seen.delete(url); }
@@ -373,7 +379,7 @@ async function keepOffline() { // the first time it is opened from the home scre
     if (buf) usePack(await openPack(buf));
     if (extra) { const from = crsFrom(extra.crs), go = p => sameCrs(from, proj) ? p : proj.fromLonLat(...from.toLonLat(...p)); if (!buf) proj = from; if (!anchor && extra.blocks[0]) anchor = proj.toLonLat(...extra.blocks[0][1][0][0][0]); blocks.push(...extra.blocks.map(([name, polys, file]) => ({ ...makeBlock(name, polys, from), file }))); points.push(...extra.points.map(p => ({ ...p, at: go(p.at) }))); }
   } catch (e) { problems.push(`The saved files could not be opened: ${e.message}`); }
-  showConvert(); say(problems); show(); fit();
+  showConvert(); say(problems); show(); fit(); somewhere(); draw();
   keepOffline();
   try { if ((await navigator.permissions.query({ name: 'geolocation' })).state === 'granted') startGps(); } catch { /* older Safari cannot say; the button still works */ }
 })();
