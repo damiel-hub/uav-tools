@@ -61,6 +61,7 @@ function routeOf(r, o) { // the flight lines of a planned block
     if (!whole.lines) whole.dir = best.dir;
     whole.lines += best.lines; whole.length += best.length; whole.corners += best.corners; whole.pts.push(...best.pts.map(xy)); whole.lonlat.push(...best.pts.map(P.from)); whole.pieces.push(...seen.pieces); whole.outside += seen.outside;
   }
+  if (b.rev) { whole.pts.reverse(); whole.lonlat.reverse(); } // from the far end
   const interval = step / v, pilot = whole.length / v + 1.5 + whole.corners * pilotCorner(v);
   return { ...whole, spacing, step, interval, seconds: whole.length / v + 5 + whole.corners * corner(v), pilot, photos: Math.ceil(pilot / interval - 1e-9), simple: b.polys.length === 1 && b.polys[0].length === 1 };
 }

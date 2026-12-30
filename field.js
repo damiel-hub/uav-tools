@@ -134,9 +134,9 @@ function showFlight() {
   try { way = highestBetween(b.polys.map(q => q[0]), p.at); } catch (e) { return bad(`${b.name}: ${e.message}`); }
   const top = way.z + (geoidAt(...way.at) ?? 0), c = controller(b.h + nb, b.target + nb, P, top, b.clear ?? clear, b.set?.rth), asl = aslAt(...middle(b), b.h);
   c.climb = Math.max(c.climb, c.need); // an altitude that was set by hand in the planner may be too low from here
-  if (c.alt <= 0) return bad(`${b.name} is flown at ${(b.h + nb).toFixed(1)} m, below this takeoff point.`);
+  const under = c.alt <= 0; if (under && (b.heights !== 'asl' || b.drone === 'p4')) return bad(`${b.name} is flown at ${(b.h + nb).toFixed(1)} m, below this takeoff point. In ALT mode that is a height below zero, which has not been tried on the controller. Use ASL mode, or take off lower down.`);
   const p4 = b.drone === 'p4';
-  put($('set'), `${b.ok === false ? '<p class="bad">There are problems with this block. Do not fly it as it is.</p>' : ''}
+  put($('set'), `${under ? `<p><strong>The flight is ${Math.abs(c.alt)} m below the takeoff point.</strong> The drone climbs to ${c.climb} m first, flies over, and then goes down. On the way home it climbs again.</p>` : ''}${b.ok === false ? '<p class="bad">There are problems with this block. Do not fly it as it is.</p>' : ''}
     ${b.takeoff ? (s => `<p>${esc(s.dist < 15 ? 'This is the planned takeoff point.' : `Planned takeoff point: ${distText(s.dist)} to the ${s.text}.`)}</p>`)(bearing(p.at, b.takeoff)) : ''}
     <div class="tiles">${p4 ? figure(c.alt, 'm', 'Height') + figure(signed(c.offset), 'm', 'Relative Altitude') + figure(c.climb, 'm', 'RTH altitude') : figure(c.climb, 'm', 'Safe Takeoff and RTH') + figure(asl.toFixed(0), 'm', 'ASL in the air') + figure(`&gt; ${c.climb}`, 'm', 'Max Altitude') + figure(b.gsd.toFixed(2), 'cm', 'Ortho GSD')}</div>
     <p class="mut">${p4 || !b.heights ? 'Another takeoff point needs new numbers.' : b.heights === 'asl' ? 'At another takeoff point, only Safe Takeoff and RTH Altitude change.' : 'At another takeoff point, type all of these numbers again.'}</p>

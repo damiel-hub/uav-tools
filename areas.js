@@ -20,7 +20,7 @@ function flightOf(b) { // lines, time and battery of a block; throws when it can
   if (f.why) throw new Error(f.why);
   return f.r;
 }
-const PLANNED = ['h', 'target', 'above', 'gsd', 'drone', 'side', 'heights', 'ok', 'kept', 'told', 'height', 'front', 'speed', 'dir', 'clear']; // what the Flight tab needs, the same as in a package
+const PLANNED = ['h', 'target', 'above', 'gsd', 'drone', 'side', 'heights', 'ok', 'kept', 'told', 'height', 'front', 'speed', 'dir', 'clear', 'rev']; // what the Flight tab needs, the same as in a package
 function settle(b) { // works out the height of a block that has none yet
   const r = flightOf(b);
   if (b.height === undefined) b.kept = r.h + r.n;
@@ -227,11 +227,24 @@ function showFuel() {
   const f = flightNow; if (!f || !canPlan()) return put($('fuel'), '');
   if (trip?.b !== f.b || trip.G !== G || span(trip.at, f.at) > 10) {
     const t = trip = { b: f.b, at: [...f.at], G };
-    setTimeout(() => { if (trip !== t) return; try { t.r = flightFrom(t.b, t.at); } catch (e) { t.why = e.message; } show(); }, 50);
+    setTimeout(() => { if (trip !== t) return; try { t.r = flightFrom(t.b, t.at); } catch (e) { t.why = e.message; } show(); draw(); }, 50);
   }
   if (!trip.r) return put($('fuel'), trip.why ? `<p class="bad">${esc(trip.why)}</p>` : '<p class="mut">Working out the battery…</p>');
   const r = trip.r; if (r.home && !r.home.error) { homeNow(r, f); }
-  put($('fuel'), fuelBar(r));
+  put($('fuel'), fuelBar(r) + bothWays(r));
+}
+const turnedRound = r => { const o = { ...r, block: { ...r.block, rev: !r.block.rev }, route: { ...r.route, pts: [...r.route.pts].reverse(), lonlat: [...r.route.lonlat].reverse() } }; o.trip = tripOf(o, optsOf(r.block)); return o; }; // the same lines from the other end
+function bothWays(r) { // as it is flown now, beside the other way round
+  const o = turnedRound(r), at = r.block.takeoff, far = (r, i) => distText(span(r.route.pts.at(i), at)), d = o.trip.minutes - r.trip.minutes;
+  if (!Number.isFinite(d)) return '';
+  const rows = [['Battery', r => `${Math.max(1, Math.round(r.trip.share * 100))}%`], ['In the air', r => `${r.trip.minutes.toFixed(1)} min`], ['Way there', r => far(r, 0)], ['Way back', r => far(r, -1)], ['Photos', r => r.route.photos]];
+  return `<table class="set ways"><thead><tr><th scope="col"></th><th scope="col">Now</th><th scope="col">Other way</th></tr></thead><tbody>${rows.map(([n, f]) => `<tr><td>${n}</td><td>${f(r)}</td><td>${f(o)}</td></tr>`).join('')}</tbody></table>
+    <button type="button" data-reverse>${icon('swap')} Reverse the route</button><p class="mut">${Math.abs(d) < 0.05 ? 'Both ways take the same time.' : `The other way takes ${Math.round(Math.abs(d) * 60)} s ${d < 0 ? 'less' : 'more'}.`}</p>`;
+}
+function reverseNow() {
+  if (!trip?.r || !flightNow) return;
+  const old = trip.b, b = { ...old, rev: !old.rev }; swapBlock(old, b); trip = { ...trip, b, r: turnedRound(trip.r) };
+  keepZone(b, { shape: shapeOf(b) }); show(); draw();
 }
 function flightFrom(b, at) { const o = optsOf(b), r = addMission(plan({ ...b, takeoff: [...at] }, o), o); if (r.home.error) throw new Error(r.home.error); return r; }
 function homeNow(r, { at, P, c }) { const n = geoidAt(...at) ?? 0; Object.assign(r.home, { z: P - n, n, alt: c.alt, offset: c.offset, need: c.need, climb: c.climb }); r.trip = tripOf(r, optsOf(r.block)); } // with the numbers that are on the screen
@@ -266,7 +279,7 @@ page.lead = () => shaping?.b || zone || picked; // the block that stands out
 page.spots = () => [...(conv && !card && !$('p-calc').hidden ? [{ at: conv.at, name: conv.name, look: [7, '#fff', '#111'] }] : []), ...(chosen && !chosen.p ? [{ at: chosen.at, name: chosen.name, look: [7, '#fff', '#111'] }] : []), ...(me ? [{ at: me.at, name: '', look: [8, '#1a73e8', '#fff', 3] }] : [])];
 function flightShown() { return !card && !moving && !shaping && !$('p-fly').hidden && flightNow && trip?.r && trip.b === flightNow.b ? trip.r : null; } // the flight of the Flight tab, while it is on the screen
 let rowsFor = '';                  // which way home the 3D view has
-function freshRows() { const r = flightShown(), key = r ? [r.block.name, r.home.climb, r.home.z.toFixed(0), ...flightNow.at.map(v => v.toFixed(0))].join() : ''; if (key !== rowsFor) { rowsFor = key; refreshRows(); } }
+function freshRows() { const r = flightShown(), key = r ? [r.block.name, !!r.block.rev, r.home.climb, r.home.z.toFixed(0), ...flightNow.at.map(v => v.toFixed(0))].join() : ''; if (key !== rowsFor) { rowsFor = key; refreshRows(); } }
 const OUT = '#0a9a5c', BACK = '#e8590c'; // the way to the first line, and the way home
 function paintFlight(u) { // the whole flight from the takeoff point: there, the lines, and back. The drone flies both ways straight
   const r = flightShown(); if (!r) return;
@@ -303,4 +316,5 @@ function solidHere() { // the same part as on the flat map
 $('solid').addEventListener('click', solidHere);
 $('newblock').addEventListener('click', () => startShape(null));
 $('shapesave').addEventListener('click', () => endShape(true)); $('shapestop').addEventListener('click', () => endShape(false)); $('shapedrop').addEventListener('click', dropCorner);
+$('fuel').addEventListener('click', e => { if (e.target.closest('[data-reverse]')) reverseNow(); });
 $('kmz').addEventListener('click', missionNow);

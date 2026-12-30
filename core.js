@@ -484,7 +484,7 @@ function highestBetween(rings, at) { // the highest ground under any straight li
   return { z: G.base + z * G.step, at: [X + (k % w + 0.5) * G.cell, Y - (Math.floor(k / w) + 0.5) * G.cell], missing: holes / all };
 }
 function controller(h, target, ground, way, clear, rth) { // what to type on the controller. way: highest ground on the way home; clear: how far above it; rth: height of the way home when it was set by hand. All heights on the same reference, ellipsoidal or orthometric
-  const alt = Math.round(h - ground), need = Math.ceil(way + clear - ground); // need: the least that keeps the distance on the way
+  const alt = Math.round(h - ground), need = Math.max(Math.ceil(way + clear - ground), Math.ceil(clear)); // need: the least that keeps the distance on the way, and above the takeoff point itself when nothing on the way is higher
   return { alt, offset: alt - Math.round(h - target), need, climb: rth === undefined ? Math.max(alt, need) : Math.round(rth - ground) }; // climb: Safe Takeoff Altitude and RTH Altitude
 }
 
