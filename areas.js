@@ -78,7 +78,7 @@ function zonePage() {
     ${blockFacts(b, r, n)}
     ${`<div class="row">${b.h === undefined ? '' : btn('Fly this block', 'data-zone="fly" class="main"')}${canPlan() && !scene.on ? btn('3D view', 'data-zone="solid"') : ''}</div>`}`;
 }
-const ZACTS = { edit: ['edit', 'Edit', b => editBlock(b)], share: ['share', 'Share as KML', b => shareZone(b)], delete: ['trash', 'Delete', b => remove(b)] };
+const ZACTS = { point: ['pin', 'Add a point here', (b, at) => addHere(at)], edit: ['edit', 'Edit', b => editBlock(b)], share: ['share', 'Share as KML', b => shareZone(b)], delete: ['trash', 'Delete', b => remove(b)] };
 function flyBlock(b) { picked = b; zone = null; openTab('fly'); show(); fit([b]); }
 
 // ---------- height, overlap, speed ----------
@@ -87,11 +87,11 @@ const DIALS = { clear: ['Safe distance', 'from ground and walls, m', 5, () => zo
 let shaping = null;                // the block that is being changed: {old: as it was, or null for a new one, b: as it is now, r: its flight, why: what is wrong, broken: the outline cannot be used, want: numbers that wait to be worked out, sel: the corner that was touched last, hand: the corner under the finger}
 $('dials').innerHTML = Object.entries(DIALS).map(([k, [name, unit]]) => `<div class="turn"><label for="dial-${k}">${name} <small>${unit}</small></label>${btn(icon('minus'), `data-turn="${k}" data-by="-1" aria-label="Less: ${name}"`)}<input id="dial-${k}" data-dialkey="${k}" type="number" inputmode="decimal" step="any">${btn(icon('plus'), `data-turn="${k}" data-by="1" aria-label="More: ${name}"`)}</div>`).join('');
 const freeBlock = () => { let i = 1; while (blocks.some(b => b.name === `Block ${i}`)) i++; return `Block ${i}`; };
-function editBlock(old) { // name, outline and settings together. Without a block: a new one, a square in the middle of the map
+function editBlock(old, at) { // name, outline and settings together. Without a block: a new one, a square in the middle of the map
   if (!canPlan()) return old ? openForm({ p: old }) : news('This needs a field package with terrain.');
   hush(); if (moving) endMove(false);
   let b = old;
-  if (!old) { flat(); const s = Math.max(60, Math.min(canvas.width, canvas.height) / view.s * 0.22), [x, y] = [view.x, view.y]; try { b = { ...makeBlock(freeBlock(), [[[[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s]]]], proj), file: 'drawn here' }; } catch (e) { return say([e.message]); } blocks = [...blocks, b]; }
+  if (!old) { flat(); const s = Math.max(60, Math.min(150, Math.min(canvas.width, canvas.height) / view.s * 0.22)), [x, y] = at || [view.x, view.y]; try { b = { ...makeBlock(freeBlock(), [[[[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s]]]], proj), file: 'drawn here' }; } catch (e) { return say([e.message]); } blocks = [...blocks, b]; }
   if (zone !== b) { choose(null); zone = b; setCard(true); }
   page.moved(); if (view.r) turnTo(0);
   shaping = { old, b, r: null, why: '', broken: '', want: {}, sel: null, hand: null, timer: 0 };
@@ -277,7 +277,7 @@ async function missionNow() { // the mission file with exactly the numbers that 
 
 page.target = () => chosen?.p;     // the point that stands out
 page.lead = () => shaping?.b || zone || picked; // the block that stands out
-page.spots = () => [...(conv && !card && !$('p-calc').hidden ? [{ at: conv.at, name: conv.name, look: [7, '#fff', '#111'] }] : []), ...(chosen && !chosen.p ? [{ at: chosen.at, name: chosen.name, look: [7, '#fff', '#111'] }] : []), ...(me ? [{ at: me.at, name: '', look: [8, '#1a73e8', '#fff', 3] }] : [])];
+page.spots = () => [...(menuFor?.here ? [{ at: menuFor.at, name: '', look: [8, '#fff', '#111', 3] }] : []), ...(conv && !card && !$('p-calc').hidden ? [{ at: conv.at, name: conv.name, look: [7, '#fff', '#111'] }] : []), ...(chosen && !chosen.p ? [{ at: chosen.at, name: chosen.name, look: [7, '#fff', '#111'] }] : []), ...(me ? [{ at: me.at, name: '', look: [8, '#1a73e8', '#fff', 3] }] : [])];
 function flightShown() { return !card && !moving && !shaping && !$('p-fly').hidden && flightNow && trip?.r && trip.b === flightNow.b ? trip.r : null; } // the flight of the Flight tab, while it is on the screen
 let rowsFor = '';                  // which way home the 3D view has
 function freshRows() { const r = flightShown(), key = r ? [r.block.name, !!r.block.rev, r.home.climb, r.home.z.toFixed(0), ...flightNow.at.map(v => v.toFixed(0))].join() : ''; if (key !== rowsFor) { rowsFor = key; refreshRows(); } }

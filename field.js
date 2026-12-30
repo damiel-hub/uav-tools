@@ -329,18 +329,21 @@ function endMove(save) {
 }
 
 const ACTS = { edit: ['edit', 'Edit', p => openForm({ p })], move: ['move', 'Move', startMove], back: ['back', 'Back to its place', goHome], share: ['share', 'Share', p => sharePoint(p)], delete: ['trash', 'Delete', remove] };
-const actsOf = p => p.polys ? ZACTS : ACTS;
+const addHere = at => openForm({ place: { at, name: 'New point', rough: true }, mine: null, from: 'place', note: '' });
+const HERE = { point: ['pin', 'Add a point', p => addHere(p.at)], block: ['shape', 'Add a block', p => editBlock(null, p.at)] }; // for a place with nothing there
+const actsOf = p => p.here ? HERE : p.polys ? ZACTS : ACTS;
+let menuAt = null;                 // the place that was held, for what can be added there
 let menuFor = null;
-function openMenu(p, x, y, pen) { // pen: the pencil is right beside it, so it needs no Edit
+function openMenu(p, x, y, pen, at = null) { // pen: the pencil is right beside it, so it needs no Edit
   // everything that can be done with a point: by holding it, or with the three dots on its card
-  menuFor = p; const m = $('menu'), all = actsOf(p);
-  m.innerHTML = `<strong>${esc(p.name)}</strong>${Object.entries(all).filter(([k]) => k === 'edit' ? !pen : k === 'back' ? p.home : k !== 'shape' || canPlan()).map(([k, [i, text]]) => btn(`${icon(i)}${text}`, `role="menuitem" data-do="${k}"`)).join('')}`;
+  menuFor = p; menuAt = at; draw(); const m = $('menu'), all = actsOf(p);
+  m.innerHTML = `<strong>${p.here ? latLon(p.at, 6) : esc(p.name)}</strong>${Object.entries(all).filter(([k]) => k === 'edit' ? !pen : k === 'point' ? at : k === 'block' ? canPlan() : k === 'back' ? p.home : k !== 'shape' || canPlan()).map(([k, [i, text]]) => btn(`${icon(i)}${text}`, `role="menuitem" data-do="${k}"`)).join('')}`;
   m.hidden = false; m.style.left = `${Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, x - m.offsetWidth / 2))}px`; m.style.top = `${Math.max(8, y + 14 + m.offsetHeight > innerHeight - 8 ? y - 14 - m.offsetHeight : y + 14)}px`;
 }
-function shutMenu() { menuFor = null; $('menu').hidden = true; }
+function shutMenu() { if (menuFor?.here) draw(); menuFor = null; $('menu').hidden = true; }
 
 let hold = 0, held1 = false;       // a finger that rests on a point; held1: it did, so lifting it is no tap
-function startHold(find, x, y) { clearTimeout(hold); held1 = false; hold = setTimeout(() => { const p = find(); if (!p) return; held1 = true; navigator.vibrate?.(12); openMenu(p, x, y); }, 480); }
+function startHold(find, x, y, at) { clearTimeout(hold); held1 = false; hold = setTimeout(() => { const p = find(); if (!p) return; held1 = true; navigator.vibrate?.(12); openMenu(p, x, y, false, at); }, 480); }
 const endHold = () => clearTimeout(hold);
 
 async function share(what, instead) { // the phone's own share menu; without one, instead() is done
@@ -454,6 +457,7 @@ page.paint = u => {
     }
     spot(me.at, 8, '#1a73e8', '#fff', 3);
   }
+  if (menuFor?.here) spot(menuFor.at, 8, '#fff', '#111', 3);
   if (moving) {
     const at = [view.x, view.y]; dashed(moving.p.at, at); drawCross(...scr(at), u);
   }
@@ -697,14 +701,14 @@ swipeList($('plist'), p => goTo(p === typed ? typed : asPlace(p))); swipeList($(
 
 // holding a point or a block on the map
 const pointNear = at => { const p = points.map(p => ({ p, d: pixels(p.at, at) })).sort((a, b) => a.d - b.d)[0]; return p?.d < 24 ? p.p : null; };
-const thingAt = at => at && !shaping && (pointNear(at) || [zone, picked, ...blocks].find(b => b && contains(b, at)) || null), under = e => page.solid ? page.solid.aim(e)?.at : world(e);
+const thingAt = at => at && !shaping && (pointNear(at) || [zone, picked, ...blocks].find(b => b && contains(b, at)) || { here: true, at }), under = e => page.solid ? page.solid.aim(e)?.at : world(e);
 let holdAt = null;
-canvas.addEventListener('pointerdown', e => { shutMenu(); held1 = false; if (moving || shaping || e.button || !e.isPrimary) return endHold(); holdAt = [e.clientX, e.clientY]; const at = under(e); startHold(() => thingAt(at), e.clientX, e.clientY); });
+canvas.addEventListener('pointerdown', e => { shutMenu(); held1 = false; if (moving || shaping || e.button || !e.isPrimary) return endHold(); holdAt = [e.clientX, e.clientY]; const at = under(e); startHold(() => thingAt(at), e.clientX, e.clientY, at); });
 canvas.addEventListener('pointermove', e => { if (holdAt && Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 9) endHold(); });
 for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, endHold);
-canvas.addEventListener('contextmenu', e => { e.preventDefault(); const p = e.pointerType === 'mouse' && !moving && !shaping && thingAt(under(e)); if (p) openMenu(p, e.clientX, e.clientY); });
+canvas.addEventListener('contextmenu', e => { e.preventDefault(); const p = e.pointerType === 'mouse' && !moving && !shaping && thingAt(under(e)); if (p) openMenu(p, e.clientX, e.clientY, false, under(e)); });
 
-$('menu').addEventListener('click', e => { const b = e.target.closest('[data-do]'), p = menuFor; if (!b || !p) return; shutMenu(); actsOf(p)[b.dataset.do][2](p); });
+$('menu').addEventListener('click', e => { const b = e.target.closest('[data-do]'), p = menuFor; if (!b || !p) return; const at = menuAt; shutMenu(); actsOf(p)[b.dataset.do][2](p, at); });
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#menu')) shutMenu(); }, true);
 addEventListener('keydown', e => { if (e.key === 'Escape') shutMenu(); });
 $('rec').addEventListener('click', record);
