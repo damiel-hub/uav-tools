@@ -308,7 +308,7 @@ const scene = (() => {
     if (r?.near) { const p = place(r.t.at, r.h); mark(p, 8, null, '#fff', 5); mark(p, 8, null, '#c0151b'); write(p, 'Worst spot', 14); }
     for (const s of takeoffs()) { const p = onGround(s.at), see1 = clearTo(v, p); mark(p, s.list.includes(lead()) ? 7 : 5, see1 ? '#111' : 'rgba(17,17,17,.35)'); if (see1 || s.list.includes(lead())) write(p, takeoffName(s), -18); }
     for (const b of rows) if (b !== r) write(place(middle(b.block), b.h), b.name, 4);
-    for (const p of points) { const at = onGround(p.at), s = see(v, at); if (!s || s[2] > 5000 || s[0] < 0 || s[0] > v.W || s[1] < 0 || s[1] > v.H || !clearTo(v, at)) continue; dot(s[0], s[1], 4.5, p.mark ? '#d81b7a' : '#ffe14d', p.mark ? '#fff' : '#111', 1.5); if (s[2] < 2500) write(at, p.name, 9, 12); }
+    for (const p of points) { const at = onGround(p.at), s = see(v, at); if (!s || s[2] > 5000 && page.target?.() !== p || s[0] < 0 || s[0] > v.W || s[1] < 0 || s[1] > v.H || page.target?.() !== p && !clearTo(v, at)) continue; const big = page.target?.() === p; dot(s[0], s[1], big ? 9 : 4.5, p.mark ? '#d81b7a' : '#ffe14d', p.mark ? '#fff' : '#111', big ? 3 : 1.5); if (big || s[2] < 2500) write(at, p.name, big ? 15 : 9, big ? 16 : 12, big); }
     for (const s of page.spots?.() || []) { const p = onGround(s.at); mark(p, ...s.look); if (s.name) write(p, s.name, 13, 13, true); }
     if (conv && !($('p-conv')?.hidden ?? true)) { const p = onGround(conv.at); mark(p, 7, '#fff', '#111'); write(p, conv.name || 'This position', 13); }
     ctx.save(); ctx.translate(46 * u, v.H - 70 * u); ctx.rotate(-cam.turn); // north
@@ -383,8 +383,8 @@ const scene = (() => {
       api.on = false; page.solid = null; held.clear(); $('gl').hidden = true; canvas.setAttribute('aria-label', 'Map');
       if (G) { view.x = cam.x + G.x0; view.y = cam.y + G.y1; view.s = Math.min(12, Math.max(0.005, canvas.height / (2 * HALF * cam.dist))); }
     },
-    look([a, b, c, d]) { // turns to a box in map coordinates
-      const r = rows.find(r => r.block === lead()), m = r && middle(r.block), over = m && m[0] >= a && m[0] <= c && m[1] >= b && m[1] <= d;
+    look([a, b, c, d], ground) { // turns to a box in map coordinates. ground: to its ground, also when a block flies over it
+      const r = rows.find(r => r.block === lead()), m = r && middle(r.block), over = !ground && m && m[0] >= a && m[0] <= c && m[1] >= b && m[1] <= d;
       cam.x = (a + c) / 2 - G.x0; cam.y = (b + d) / 2 - G.y1; const g = groundAt(cam.x, cam.y) ?? r?.t.med ?? land.top;
       cam.z = over ? (Math.min(g, r.h) + r.h) / 2 : g; cam.dist = (Math.max(c - a, d - b) * 1.3 + 250) / (2 * HALF); limit(); draw();
     },

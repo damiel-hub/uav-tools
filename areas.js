@@ -19,11 +19,11 @@ function flightOf(b) { // lines, time and battery of a block; throws when it can
   if (f.why) throw new Error(f.why);
   return f.r;
 }
-const PLANNED = ['h', 'target', 'above', 'gsd', 'drone', 'side', 'heights', 'ok', 'kept', 'height']; // what the Flight tab needs, the same as in a package
+const PLANNED = ['h', 'target', 'above', 'gsd', 'drone', 'side', 'heights', 'ok', 'kept', 'told', 'height', 'front', 'speed', 'dir']; // what the Flight tab needs, the same as in a package
 function settle(b) { // works out the height of a block that has none yet
   const r = flightOf(b);
   if (b.height === undefined) b.kept = r.h + r.n;
-  return Object.assign(b, { h: r.h, target: r.target, above: r.above, gsd: r.gsd, drone: opts.drone, side: r.side, heights: opts.heights, ok: !r.unseen.length && !r.route.outside && (r.checking ? !r.notes.length : r.ok) });
+  return Object.assign(b, { h: r.h, target: r.target, above: r.above, gsd: r.gsd, drone: opts.drone, side: r.side, heights: opts.heights, ok: !r.unseen.length && !r.route.outside && !r.near && (r.checking || r.ok) });
 }
 const faults = r => [...whyNot(r).filter(t => t !== 'it has no takeoff point'), ...(r.trip.flights > 1 && Number.isFinite(r.trip.flights) ? [`it needs ${r.trip.flights} batteries`] : [])];
 const powerOf = r => `${r.trip.open ? '≥ ' : ''}${Number.isFinite(r.trip.share) ? Math.max(1, Math.round(r.trip.share * 100)) : '–'}`;
@@ -35,13 +35,13 @@ const outlineKey = polys => polys.flat(2).map(p => p.map(v => v.toFixed(1)).join
 const keepZones = () => store.set('field:zones', zones).catch(full);
 function keepZone(b, change) { if (b.file) return keep(); zones[b.id] = { ...zones[b.id], ...change }; keepZones(); }
 const shapeOf = b => ({ was: b.was, polys: lonLats(b.polys), got: Object.fromEntries(PLANNED.map(k => [k, b[k]])) });
-function packBlocks(list) { // the blocks of a package, with outlines that were changed here. An outline that is new in the package wins
+function packBlocks(list) { // the blocks of a package, with what was changed here. An outline or a setting that is new in the package wins
   const times = {};
   return list.map(b => {
     const n = { ...makeBlock(b.name, b.polys, proj), ...b, ...b.set, height: b.own }, k = times[b.name] = (times[b.name] || 0) + 1; n.polys = b.polys;
     if (n.height === undefined && b.h !== undefined) n.kept ??= b.h + (geoidAt(...middle(n)) ?? 0);
-    n.id = k > 1 ? `${b.name}#${k}` : b.name; n.was = outlineKey(b.polys);
-    const s = zones[n.id]?.shape; return s?.was === n.was ? { ...n, ...makeBlock(n.name, s.polys, DEG), ...s.got } : n;
+    n.id = k > 1 ? `${b.name}#${k}` : b.name; n.was = `${outlineKey(b.polys)} ${JSON.stringify([b.h, b.own, b.side, b.set])}`;
+    const s = zones[n.id]?.shape; return s && (s.was === n.was || s.was === outlineKey(b.polys)) ? { ...n, ...makeBlock(n.name, s.polys, DEG), ...s.got } : n;
   });
 }
 function nameBlocks() { // after the takeoff points have got their names, which they keep in `edits`
@@ -63,15 +63,56 @@ function openBlock(b, look = true) {
   if (canPlan() && !known(b)) setTimeout(() => { try { flightOf(b); } catch { /* the page says why */ } if (zone === b) { show(); draw(); } }, 60); // the page first, its lines a moment later
 }
 function zonePage() {
-  const b = zone, f = known(b), r = f?.r, n = geoidAt(...middle(b)) ?? 0, inside = me && contains(b, me.at), d = me && !inside && toEdge(b, me.at), bad = f?.why ? [f.why] : r ? faults(r) : b.ok === false ? ['the planner found problems'] : [];
+  const b = zone, f = known(b), r = f?.r, n = geoidAt(...middle(b)) ?? 0, inside = me && contains(b, me.at), d = me && !inside && toEdge(b, me.at), coarse = r && r.h > r.hi + 0.05, bad = f?.why ? [f.why] : r ? faults(r) : b.ok === false ? ['the planner found problems'] : [];
   return `<h2>${esc(b.name)}</h2>${b.note ? `<p>${esc(b.note)}</p>` : ''}
     ${inside ? '<p><strong>You are in this block.</strong></p>' : d ? `<div id="way"><div class="big">${distText(d.dist)}</div><div><strong>${d.text}</strong> ${d.deg.toFixed(0)}°</div></div>` : ''}
     ${bad.length ? `<p class="bad">Not ready: ${esc(bad.join(', and '))}.</p>` : ''}
+    ${coarse ? `<p class="mut">Photos of the lowest ground: ${r.gsdLow.toFixed(1)} cm, coarser than the ${opts.gsd} cm wanted.</p>` : ''}
     <div class="tiles">${b.h === undefined ? '' : figure((b.h + n).toFixed(1), 'm', 'Flight height, EH') + figure(b.h.toFixed(1), 'm', 'Flight height, OH')}${figure(areaText(b.ha).split(' ')[0], areaText(b.ha).split(' ')[1], 'Area')}${b.gsd ? figure(b.gsd.toFixed(1), 'cm', 'Ortho GSD') : ''}${r ? figure(powerOf(r), '%', `Battery, ${r.trip.open ? 'without the way there' : `${r.trip.minutes.toFixed(0)} min`}`) + figure(r.route.photos, '', 'Photos') : ''}</div>
-    <div class="row">${b.h === undefined ? '' : btn('Fly this block', 'data-zone="fly" class="main"')}${canPlan() ? btn('Edit outline', 'data-zone="shape"') + btn('3D view', 'data-zone="solid"') : ''}</div>`;
+    ${tuning ? '' : `<div class="row">${b.h === undefined ? '' : btn('Fly this block', 'data-zone="fly" class="main"')}${canPlan() ? btn('Edit outline', 'data-zone="shape"') + (scene.on ? '' : btn('3D view', 'data-zone="solid"')) : ''}</div>`}`;
 }
 const ZACTS = { edit: ['edit', 'Edit name, note', b => openForm({ p: b })], shape: ['shape', 'Edit outline', b => startShape(b)], share: ['share', 'Share as KML', b => shareZone(b)], delete: ['trash', 'Delete', b => remove(b)] };
 function flyBlock(b) { picked = b; zone = null; openTab('fly'); show(); fit([b]); }
+
+// ---------- height, overlap, speed ----------
+
+const DIALS = { height: ['Flight height', 'EH, m', 1, r => (r.h + r.n).toFixed(1), () => [-400, 9000]], side: ['Side overlap', '%', 5, r => r.side, () => [1, 95]], front: ['Front overlap', '%', 5, r => r.front, () => [1, 95]], speed: ['Speed', 'm/s', 0.5, r => r.speed, () => [1, DRONES[opts.drone].most]], dir: ['Line direction', '°', 5, r => Math.round(r.route.dir), () => [0, 179]] };
+let tuning = null;                 // {old: the block as it was, b: as it is shown now, want: what was changed}
+$('dials').innerHTML = Object.entries(DIALS).map(([k, [name, unit]]) => `<div class="turn"><label for="dial-${k}">${name} <small>${unit}</small></label>${btn(icon('minus'), `data-turn="${k}" data-by="-1" aria-label="Less: ${name}"`)}<input id="dial-${k}" data-dialkey="${k}" type="number" inputmode="decimal" step="any">${btn(icon('plus'), `data-turn="${k}" data-by="1" aria-label="More: ${name}"`)}</div>`).join('');
+function showTune() {
+  const f = zone && known(zone); $('tune').hidden = !zone || !canPlan() || !f; if ($('tune').hidden) return;
+  for (const [k, d] of Object.entries(DIALS)) { const box = $(`dial-${k}`), v = tuning && tuning.want[k] !== undefined ? tuning.want[k] : f.r ? d[3](f.r) : zone[k] ?? ''; if (box !== document.activeElement) box.value = v; }
+  $('tunestop').hidden = $('tunesave').hidden = !tuning; $('tunesave').disabled = !!f.why; $('tunestate').hidden = !f.why; $('tunestate').textContent = f.why || '';
+}
+function tune(want) { // shown at once, on the map and in 3D; kept with Save
+  tuning ||= { old: zone, b: zone, want: {} }; Object.assign(tuning.want, want);
+  clearTimeout(tuning.timer); tuning.timer = setTimeout(tuneNow, 130); showTune();
+}
+function tuneNow() {
+  clearTimeout(tuning.timer); tuning.timer = 0;
+  const b = { ...tuning.old, ...tuning.want }, last = tuning.b;
+  try { settle(b); } catch { /* the page says why */ }
+  tuning.b = b; swapBlock(last, b); show(); draw();
+}
+function endTune(save) {
+  if (tuning.timer) tuneNow();
+  const { old, b } = tuning; if (save && known(b)?.why) return;
+  tuning = null;
+  if (save) {
+    const shape = zones[b.id]?.shape; keepZone(b, { shape: shapeOf(b) });
+    undo = () => { swapBlock(b, old); keepZone(old, { shape }); }; undoable(`${b.name} saved.`);
+  } else swapBlock(b, old);
+  show(); draw();
+}
+$('dials').addEventListener('click', e => {
+  const t = e.target.closest('[data-turn]'); if (!t) return;
+  const k = t.dataset.turn, d = DIALS[k], [lo, hi] = d[4](), v = Number($(`dial-${k}`).value) + t.dataset.by * d[2];
+  document.activeElement?.blur(); tune({ [k]: k === 'dir' ? (v + 180) % 180 : +Math.max(lo, Math.min(hi, v)).toFixed(1) });
+});
+$('dials').addEventListener('change', e => { const k = e.target.dataset.dialkey, v = Number(e.target.value); if (!k) return; const [lo, hi] = DIALS[k][4](); if (e.target.value.trim() === '' || !(v >= lo && v <= hi)) return showTune(); tune({ [k]: v }); });
+$('dials').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+$('tuneauto').addEventListener('click', () => tune({ height: undefined, kept: undefined, told: undefined, side: opts.side, front: undefined, speed: undefined, dir: undefined }));
+$('tunesave').addEventListener('click', () => endTune(true)); $('tunestop').addEventListener('click', () => endTune(false));
 
 // ---------- changing an outline ----------
 
@@ -170,7 +211,7 @@ async function missionNow() { // the mission file with exactly the numbers that 
   if (!flightNow) return;
   const { b, at, P, c, from } = flightNow, card = 'Copy it to the microSD card of the controller, then in Pilot 2: Flight Route, Import Route.';
   if (b.drone === 'p4') return deliver(kmlOf(b), 'Put it on the SD card of the controller, in the folder DJI/KML.');
-  if (opts.heights === 'alt' && from === 'gps') return say(['In ALT mode the flight is measured from the takeoff point, so an error of the phone would lift or lower all of it. Choose DEM, or type the height that the drone\'s RTK shows']);
+  if (opts.heights === 'alt' && from === 'gps') return say(['In ALT mode the flight is measured from the takeoff point, so an error of the phone would lift or lower all of it. Choose DEM']);
   tell('Making the mission file…'); await new Promise(f => setTimeout(f, 30));
   try {
     const r = addMission(plan({ ...b, takeoff: [...at] }, opts), opts), n = geoidAt(...at) ?? 0;
@@ -185,6 +226,7 @@ async function missionNow() { // the mission file with exactly the numbers that 
 
 // ---------- 3D ----------
 
+page.target = () => chosen?.p;     // the point that stands out
 page.lead = () => shaping?.b || zone || picked; // the block that stands out
 page.spots = () => [...(chosen && !chosen.p ? [{ at: chosen.at, name: chosen.name, look: [7, '#fff', '#111'] }] : []), ...(me ? [{ at: me.at, name: '', look: [8, '#1a73e8', '#fff', 3] }] : [])];
 function refreshRows() { rows = blocks.filter(b => b.h !== undefined).flatMap(b => { try { return [flightOf(b)]; } catch { return []; } }); }
