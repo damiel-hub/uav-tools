@@ -84,7 +84,7 @@ function startGps() {
   show();
 }
 let wanted = false;               // the location button was pressed, so the map goes there even when it is far from the blocks
-function toMe() { if (!me) return false; follow = true; view.s = Math.max(view.s, canvas.width / 500); [view.x, view.y] = me.at; draw(); return true; } // the map around the phone
+function toMe() { if (!me) return false; if (page.solid) { fitBox(grow([...me.at, ...me.at], 120)); return true; } follow = true; view.s = Math.max(view.s, canvas.width / 500); [view.x, view.y] = me.at; draw(); return true; } // the map around the phone
 function stopGps() { if (headUp) { setHeadUp(false); turnTo(0); } if (watchId !== null) navigator.geolocation.clearWatch(watchId); watchId = null; me = null; follow = false; heading = null; recent = []; draw(); }
 
 // ---------- heights and controller ----------
@@ -93,20 +93,22 @@ let allOpen = false;              // the full table of numbers is unfolded
 const put = (el, html) => { if (el.put !== html) el.innerHTML = el.put = html; }; // only when something changed, or a button would be replaced under a finger every second
 const figure = (value, unit, name, look = '') => `<div${look && ` class="${look}"`}><b>${value}${unit && value !== '–' ? `<small> ${unit}</small>` : ''}</b><span>${name}</span></div>`;
 const demEh = at => { const z = heightAt(...at), n = geoidAt(...at); return z === null || n === null ? null : z + n; };
-function rows(at, eh, exact) { // the coordinates of a place, the same everywhere
-  const n = geoidAt(...at);
-  return `<dl>${eh === null || n === null ? '' : `<dt>OH</dt><dd>${(eh - n).toFixed(exact && chosen?.eh !== undefined ? 3 : 1)} m&nbsp;<span class="mut">(EH − ${n.toFixed(2)})</span></dd>`}${copyRow('WGS84', latLon(at, exact ? 9 : 7))}${copyRow('Degrees', dmsPair(...proj.toLonLat(...at), exact ? 4 : 1))}${copyRow(esc(proj.name), metres(at, exact ? 3 : 1))}</dl>`;
+const coords = (at, exact) => `<dl>${copyRow('WGS84', latLon(at, exact ? 9 : 7))}${copyRow('Degrees', dmsPair(...proj.toLonLat(...at), exact ? 4 : 1))}${copyRow(esc(proj.name), metres(at, exact ? 3 : 1))}</dl>`; // the coordinates of a place, the same everywhere
+function four(at, dem, sat, name, k = 1, look = '') { // four heights: from the terrain and from satellites, each as EH and OH
+  const n = geoidAt(...at), cell = (v, k, look) => `<div${look && ` class="${look}"`}>${v === null || n === null ? '<span class="mut">–</span>' : `${v.toFixed(k)}<small> m</small>`}</div>`, line = (i, name, v, k, look) => `<span class="src">${icon(i)}${name}</span>${cell(v, k, look)}${cell(v === null ? null : v - n, k, look)}`;
+  return `<div class="four"><span></span><span>EH, ellipsoidal</span><span>OH, sea level</span>${line('terrain', 'DEM', dem, 1, '')}${line('sat', name, sat, k, look)}</div>`;
 }
 function showHere() { // only ever about where I stand
   if (!me) return put($('here'), `<p${gpsNote ? '' : ' class="mut"'}>${esc(gpsNote || 'Tap the arrow on the map to see the height where you stand.')}</p>`);
   const dem = demEh(me.at), n = geoidAt(...me.at), own = phoneEh(), around = dem === null ? null : groundWithin(me.at, Math.min(60, me.acc)), gap = own === null || dem === null ? 0 : own - dem;
   const notes = [dem === null && (G ? 'Outside the terrain of the package' : 'The first height needs the field package'), around && around[1] - around[0] >= 1 && `${(around[0] + n).toFixed(0)}-${(around[1] + n).toFixed(0)} m within the GPS error`, own !== null && dem !== null && `The phone is ${Math.abs(gap).toFixed(1)} m ${gap >= 0 ? 'higher' : 'lower'}`, me.acc > 500 ? 'Only an approximate location is allowed: switch on Precise Location' : me.acc > 30 && 'Wait in an open place for a better fix'].filter(Boolean);
   put($('here'), `<h2>Where you stand</h2>
-    <div class="tiles">${figure(dem === null ? '–' : dem.toFixed(1), 'm', 'EH, DEM')}${figure(own === null ? '–' : own.toFixed(1), 'm', `EH, phone${own !== null && me.altAcc ? ` ±${me.altAcc.toFixed(0)}` : ''}`, Math.abs(gap) > 15 ? 'warn' : '')}</div>
-    ${notes.length ? `<p class="mut">${notes.join('. ')}</p>` : ''}${rows(me.at, dem)}`);
+    ${four(me.at, dem, own, `GPS${own !== null && me.altAcc ? ` ±${me.altAcc.toFixed(0)}` : ''}`, 1, Math.abs(gap) > 15 ? 'warn' : '')}
+    ${notes.length ? `<p class="mut">${notes.join('. ')}</p>` : ''}${coords(me.at)}`);
 }
 const flyable = () => blocks.filter(b => b.h !== undefined);
 function showFlight() {
+  flightNow = null;
   const list = flyable(), there = !!chosen && (!me || startAt === 'place'), p = there ? chosen : me;
   $('rc').hidden = !list.length || !p; $('nofly').hidden = !$('rc').hidden;
   if (!$('nofly').hidden) $('nofly').textContent = !list.length ? 'The numbers for the controller come with the field package from the planner.' : gpsNote || 'Tap the arrow on the map, or tap the place where the drone takes off.';
@@ -129,34 +131,43 @@ function showFlight() {
   c.climb = Math.max(c.climb, c.need); // an altitude that was set by hand in the planner may be too low from here
   if (c.alt <= 0) return bad(`${b.name} is flown at ${(b.h + nb).toFixed(1)} m, below this takeoff point.`);
   const p4 = b.drone === 'p4';
-  put($('set'), `${b.ok === false ? '<p class="bad">The planner found problems with this block. Do not fly it as it is.</p>' : ''}${gap > 15 ? `<p class="bad">This is ${gap.toFixed(0)} m away from the DEM height. ${$('from').value === 'gps' ? 'Wait for a better fix, or choose DEM.' : Math.abs(gap - Math.abs(n)) < 6 ? 'It looks like a height above sea level (OH): EH is wanted.' : 'Check it before you use it.'}</p>` : ''}${$('from').value === 'dem' ? '' : `<p>Takeoff height ${P.toFixed(1)} m${dem === null ? '' : `, DEM ${dem.toFixed(1)} m`}</p>`}
+  put($('set'), `${b.ok === false ? '<p class="bad">There are problems with this block. Do not fly it as it is.</p>' : ''}${gap > 15 ? `<p class="bad">This is ${gap.toFixed(0)} m away from the DEM height. ${$('from').value === 'gps' ? 'Wait for a better fix, or choose DEM.' : Math.abs(gap - Math.abs(n)) < 6 ? 'It looks like a height above sea level (OH): EH is wanted.' : 'Check it before you use it.'}</p>` : ''}${$('from').value === 'dem' ? '' : `<p>Takeoff height ${P.toFixed(1)} m${dem === null ? '' : `, DEM ${dem.toFixed(1)} m`}</p>`}
     ${b.takeoff ? (s => `<p>${esc(s.dist < 15 ? 'This is the planned takeoff point.' : `Planned takeoff point: ${distText(s.dist)} to the ${s.text}.`)}</p>`)(bearing(p.at, b.takeoff)) : ''}
     <div class="tiles">${p4 ? figure(c.alt, 'm', 'Height') + figure(signed(c.offset), 'm', 'Relative Altitude') + figure(c.climb, 'm', 'RTH altitude') : figure(c.climb, 'm', 'Safe Takeoff and RTH') + figure(asl.toFixed(0), 'm', 'ASL in the air') + figure(`&gt; ${c.climb}`, 'm', 'Max Altitude') + figure(b.gsd.toFixed(2), 'cm', 'Ortho GSD')}</div>
     <p class="mut">${p4 || !b.heights ? 'Another takeoff point needs new numbers.' : b.heights === 'asl' ? 'At another takeoff point, only Safe Takeoff and RTH Altitude change.' : 'At another takeoff point, type all of these numbers again.'}</p>
     <details${allOpen ? ' open' : ''}><summary>All numbers</summary>${controllerTable(b.drone, c, asl, b.above)}
       <table class="set"><tbody>${[['RTK height in the air (EH)', `${(b.h + nb).toFixed(0)} m`], ['Highest ground on the way', `${top.toFixed(0)} m`], ['Flight height − takeoff', `${(b.h + nb).toFixed(1)} − ${P.toFixed(1)}`]].map(([k, v]) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`).join('')}</tbody></table></details>`);
+  flightNow = { b, at: p.at, P, c, from: $('from').value };
 }
 
 // ---------- the selected place, points ----------
 
 const drop = name => btn(icon('close'), `data-drop aria-label="Let go of ${esc(name)}"`);
 function showPlace() { // the page of what is selected
-  if (!chosen) return setCard(false);
-  const { at, name, eh, p, rough, note } = chosen, b = me && bearing(me.at, at), dem = demEh(at), inside = blocks.filter(b => contains(b, at)), own = p && noteOf(p);
-  put($('cardhead'), `<h2>${esc(name)}</h2>${b && bare() ? `<span>${esc(`${distText(b.dist)} ${b.text}`)}</span>` : ''}${p ? btn(icon('more'), `data-more aria-label="Edit, share or delete ${esc(name)}"`) : ''}${drop(name)}`);
-  put($('place'), `${note ? `<p class="bad">${esc(note)}</p>` : ''}
+  if (!chosen && !zone) return setCard(false);
+  const what = chosen?.p || zone, b = me && (zone ? toEdge(zone, me.at) : bearing(me.at, chosen.at)), name = (chosen || zone).name;
+  put($('cardhead'), `<h2>${bare() ? esc(name) : 'Info'}</h2>${b && bare() && !(zone && contains(zone, me.at)) ? `<span>${esc(`${distText(b.dist)} ${b.text}`)}</span>` : ''}${what ? btn(icon('more'), `data-more aria-label="What can be done with ${esc(name)}"`) : ''}${drop(name)}`);
+  if (zone) return put($('place'), zonePage());
+  const { at, eh, p, rough, note } = chosen, inside = blocks.filter(b => contains(b, at)), own = p && noteOf(p);
+  put($('place'), `<h2>${esc(name)}</h2>${note ? `<p class="bad">${esc(note)}</p>` : ''}${own ? `<p>${esc(own)}</p>` : ''}
     ${b ? `<div id="way"><div class="big">${distText(b.dist)}</div><div><strong>${b.text}</strong> ${b.deg.toFixed(0)}°</div>${dial()}</div>${b.dist < me.acc ? '<p><strong>Look around for it now.</strong> You are within the GPS error.</p>' : ''}` : ''}
-    ${own ? `<p>${esc(own)}</p>` : ''}<p class="mut">${esc(`${inside.length ? `In ${inside.map(b => b.name).join(', ')}` : 'Outside every block'}${p?.mark ? `. ${markText(p)}` : ''}`)}</p>
-    <div class="tiles">${eh === undefined ? '' : figure(eh.toFixed(3), 'm', `EH, measured${p?.from ? ` (column “${esc(p.from)}”)` : ''}`)}${figure(dem === null ? '–' : dem.toFixed(1), 'm', 'EH, DEM')}</div>
-    ${rows(at, eh ?? dem, !rough && !p?.mark)}
-    <div class="row">${flyable().length ? btn('Take off here', 'data-off') + inside.map(b => b.h === undefined || b === picked ? '' : btn(`Fly ${esc(b.name)}`, `data-fly="${blocks.indexOf(b)}"`)).join('') : ''}${btn('Convert, RTK base', 'data-calc')}</div>`);
+    ${four(at, demEh(at), eh ?? p?.mark?.high ?? null, eh === undefined ? 'GPS' : 'GNSS', eh === undefined ? 1 : 3)}
+    <p class="mut">${esc(`${inside.length ? `In ${inside.map(b => b.name).join(', ')}` : 'Outside every block'}${p?.mark ? `. ${markText(p)}` : ''}${p?.from ? `. EH from the column “${p.from}”` : ''}`)}</p>
+    ${coords(at, !rough && !p?.mark || eh !== undefined)}
+    ${flyable().length ? `<div class="row">${btn('Take off here', 'data-off')}${inside.map(b => b.h === undefined || b === picked ? '' : btn(`Fly ${esc(b.name)}`, `data-fly="${blocks.indexOf(b)}"`)).join('')}</div>` : ''}`);
   turnDial();
 }
-let listed = [];                   // what the lines of the list stand for
+function lines(el, list, tell) { // the lines of a list; tell: item → [name, note, right, far right, stands out]
+  if (swipe) return; // not under a finger that slides a line
+  el.items = list; if (swiped?.el === el && !list.includes(swiped.p)) swiped = null;
+  put(el, list.map((p, i) => {
+    const [name, note, a, b, on] = tell(p), open = swiped?.p === p;
+    return `<div class="prow${on ? ' on' : ''}${open ? ' open' : ''}" role="listitem" data-i="${i}"${open ? ` style="${slid(swiped.side * ACTS_WIDE)}"` : ''}>${open ? acts(swiped.side) : ''}<button class="front" type="button"><b>${esc(name)}${note ? `<small>${esc(note)}</small>` : ''}</b><span>${a}</span><span>${b}</span></button></div>`;
+  }).join(''));
+}
 let onlyMarks = false;             // the list shows my marks only
 let typed = null;                  // the place that the coordinates in the search box stand for
 function showList() {
-  if (swipe) return; // not under a finger that slides a line
   const q = $('q').value.trim(), mine = points.filter(p => p.mark || p.note), found = (onlyMarks &&= !!mine.length, onlyMarks ? mine : points).filter(p => p.name.toLowerCase().includes(q.toLowerCase()));
   $('which').hidden = !mine.length; $('shareall').hidden = !onlyMarks;
   for (const b of $('which').children) { b.setAttribute('aria-pressed', (b.dataset.which === 'marks') === onlyMarks); if (b.dataset.which === 'marks') b.textContent = `${mine.some(p => !p.mark) ? 'Marks, notes' : 'Marks'} (${mine.length})`; }
@@ -164,28 +175,31 @@ function showList() {
   const list = typed ? [typed] : found, where = at => esc(blocks.filter(b => contains(b, at)).map(b => b.name).join(', ') || 'none');
   $('plist').hidden = !list.length; $('none').hidden = !!list.length;
   $('none').textContent = q ? 'No point has this name. For a place, type latitude and longitude, or E and N.' : 'No points yet. Add files with +, or type coordinates.';
-  listed = list; if (swiped && !list.includes(swiped.p)) swiped = null;
-  put($('plist'), list.map((p, i) => {
-    const d = me && bearing(me.at, p.at), open = swiped?.p === p, note = noteOf(p);
-    return `<div class="prow${chosen && chosen.p === p ? ' on' : ''}${open ? ' open' : ''}" role="listitem" data-i="${i}"${open ? ` style="${slid(swiped.side * ACTS_WIDE)}"` : ''}>${open ? acts(swiped.side) : ''}<button class="front" type="button"><b>${esc(p.name)}${note ? `<small>${esc(note)}</small>` : ''}</b><span>${d ? distText(d.dist) : metres(p.at, 0)}</span><span>${d ? d.text : where(p.at)}</span></button></div>`;
-  }).join(''));
+  lines($('plist'), list, p => { const d = me && bearing(me.at, p.at); return [p.name, noteOf(p), d ? distText(d.dist) : metres(p.at, 0), d ? d.text : where(p.at), chosen && chosen.p === p]; });
 }
-let calcFor = null;                // what the Convert tab was filled in for
-function showCalc() {
-  if (calcFor !== chosen) { calcFor = chosen; $('cq').value = !chosen ? '' : chosen.p ? chosen.name : latLon(chosen.at); $('hits').hidden = true; $('eh').value = $('oh').value = ''; showConvert(); } // a height that was typed for another place must not stay
-  const at = chosen?.at, dem = at ? demEh(at) : null, lost = !at && $('cq').value.trim() && $('hits').hidden;
-  put($('cres'), at ? `${chosen.note ? `<p class="bad">${esc(chosen.note)}</p>` : ''}<dl>${copyRow('WGS84', latLon(at))}${copyRow('Degrees', dmsPair(...proj.toLonLat(...at)))}${copyRow(esc(proj.name), metres(at))}${dem === null ? '' : `<dt>DEM</dt><dd>EH ${dem.toFixed(1)} m, OH ${heightAt(...at).toFixed(1)} m</dd>`}</dl>` : lost ? '<p class="bad">No point has this name. For a place, type latitude and longitude, or E and N.</p>' : '');
+function showCalc() { // conv is what was typed here; it has nothing to do with what is selected on the map
+  const at = conv?.at, dem = at ? demEh(at) : null, n = at ? geoidAt(...at) : null, eh = $('eh').value.trim() === '' ? null : Number($('eh').value), gap = eh === null || dem === null ? 0 : Math.abs(eh - dem), lost = !at && $('cq').value.trim() && $('hits').hidden;
+  $('savecalc').hidden = !at;
+  put($('cres'), at ? `${conv.note ? `<p class="bad">${esc(conv.note)}</p>` : ''}${gap > 15 ? `<p class="bad">${gap.toFixed(0)} m away from the DEM. ${Math.abs(gap - Math.abs(n)) < 6 ? 'EH and OH may be mixed up.' : 'Check the numbers.'}</p>` : ''}${coords(at, true)}${dem === null ? '' : `<p class="mut">DEM here: EH ${dem.toFixed(1)} m, OH ${heightAt(...at).toFixed(1)} m</p>`}` : lost ? '<p class="bad">No point has this name. For a place, type latitude and longitude, or E and N.</p>' : '');
 }
-let untold = true;                 // nothing was selected when typing began, so a height that is there already belongs to what is being typed
+function setConv(what, typing) { // a height that was typed for another place must not stay
+  if (!typing) { $('cq').value = what ? what.name : ''; $('hits').hidden = true; $('eh').value = $('oh').value = ''; }
+  conv = what; showConvert(what?.eh === undefined);
+  if (what && inMap(what.at)) { page.moved(); [view.x, view.y] = what.at; }
+  show(); draw();
+}
+function saveCalc() {
+  const eh = $('eh').value.trim() === '' ? undefined : Number($('eh').value);
+  if (conv) openForm({ place: { at: conv.at, name: conv.name, eh }, mine: null, from: 'place', note: eh === undefined ? '' : `RTK base, antenna ${$('mast').value || 0} m` });
+}
+let untold = true;                 // the box was empty when typing began, so a height that is there already belongs to what is being typed
 let offered = [];                  // the names below the box
 function typeCalc() { // a name or coordinates, while they are being typed
   const bareName = s => s.toLowerCase().replace(/\s+/g, ''), q = bareName($('cq').value), named = q ? points.filter(p => bareName(p.name).includes(q)) : [], exact = named.find(p => bareName(p.name) === q), others = named.filter(p => p !== exact).slice(0, 8);
   const place = !exact && !named.length && q ? typedPlace($('cq').value) : null, what = exact ? asPlace(exact) : place && { ...place, name: 'Typed position' };
   offered = others; $('hits').hidden = !others.length; $('hits').innerHTML = others.map((p, i) => btn(esc(p.name), `data-i="${i}"`)).join('');
   if (!untold) $('eh').value = $('oh').value = '';
-  chosen = conv = calcFor = what; startAt = 'me'; showConvert(what?.eh === undefined);
-  if (what && inMap(what.at)) { page.moved(); [view.x, view.y] = what.at; }
-  show(); draw();
+  setConv(what, true);
 }
 function showChip() { // on the map, so it is there with every tab, and with the panel down
   const inside = me ? blocks.filter(b => contains(b, me.at)) : [], next = me && !inside.length && blocks.map(b => ({ b, ...toEdge(b, me.at) })).sort((a, b) => a.dist - b.dist)[0], shown = chosen && (!card || !upright.matches && bare()), d = me && shown && bearing(me.at, chosen.at); // the page of the place has its name on top already
@@ -201,14 +215,14 @@ const markText = p => `Saved ${new Date(p.mark.time).toLocaleString('en-GB', { d
 let edits = {};                    // what was changed here on the points of the package, by p.id: {name, note, gone}
 const full = () => say(['This phone has no room to keep the change. Share your marks before you close the app']);
 const keepEdits = () => store.set('field:edits', edits).catch(full);
-const keepMarks = () => store.set('field:marks', points.filter(p => p.mark).map(p => ({ name: p.name, lonlat: proj.toLonLat(...p.at), mark: p.mark }))).catch(full);
-function keepPoint(p, change) { if (p.mark) keepMarks(); else if (p.file) keep(); else { edits[p.id] = { ...edits[p.id], ...change }; keepEdits(); } }
+const keepMarks = () => store.set('field:marks', points.filter(p => p.mark).map(p => ({ name: p.name, lonlat: proj.toLonLat(...p.at), ...(p.eh === undefined ? {} : { eh: p.eh }), mark: p.mark }))).catch(full);
+function keepPoint(p, change) { if (p.polys) keepZone(p, change); else if (p.mark) keepMarks(); else if (p.file) keep(); else { edits[p.id] = { ...edits[p.id], ...change }; keepEdits(); } }
 function planned(list) { // the points of a package, with what was changed here
   const times = {};
   for (const p of list) { const n = times[p.name] = (times[p.name] || 0) + 1; p.id = n > 1 ? `${p.name}#${n}` : p.name; const e = edits[p.id]; if (e?.name) p.name = e.name; if (e?.note) p.note = e.note; }
   return list.filter(p => !edits[p.id]?.gone);
 }
-const bringBack = () => { for (const e of Object.values(edits)) delete e.gone; undo = null; return keepEdits(); }; // with a package that is added again, deleted points are there again
+const bringBack = () => { for (const e of Object.values(edits)) delete e.gone; for (const z of Object.values(zones)) delete z.gone; undo = null; keepZones(); return keepEdits(); }; // with a package that is added again, deleted points are there again
 
 let draft = null;                  // what the form is about: {p: the point to edit} or {place, mine, from: 'me' or 'place'}
 function record() { // the pin on the map: the place that was tapped, or else where I stand
@@ -223,10 +237,10 @@ function openForm(d) {
   showForm(); $('form').showModal(); $('ftitle').focus(); // the keyboard waits until a box is tapped
 }
 function showForm() {
-  const { p, place, mine, from } = draft, at = p ? p.at : from === 'me' ? mine.at : place.at, late = !p && from === 'me' ? mine.late : 0;
+  const { p, place, mine, from } = draft, at = p ? p.at || middle(p) : from === 'me' ? mine.at : place.at, late = !p && from === 'me' ? mine.late : 0;
   $('ffrom').hidden = !place || !mine; if (place) $('ffrom').lastElementChild.textContent = place.name;
   for (const b of $('ffrom').children) b.setAttribute('aria-pressed', b.dataset.from === from);
-  $('fwhere').innerHTML = `${p || place && mine ? '' : `<strong>${from === 'me' ? 'Where you stand' : esc(place.name)}</strong> `}${latLon(at, 7)}${!p && from === 'me' ? ` ±${mine.mark.acc.toFixed(0)}&nbsp;m` : ''}${late > 30 ? `<br><span class="bad">The phone gave this position ${late > 90 ? `${Math.round(late / 60)} minutes` : `${Math.round(late)} seconds`} ago.</span>` : ''}`;
+  $('fwhere').innerHTML = `${p || place && mine ? '' : `<strong>${from === 'me' ? 'Where you stand' : esc(place.name)}</strong> `}${p?.polys ? areaText(p.ha) : latLon(at, place?.eh === undefined ? 7 : 9)}${place?.eh === undefined ? '' : `<br>EH ${place.eh.toFixed(3)} m, OH ${(place.eh - (geoidAt(...at) ?? 0)).toFixed(3)} m`}${!p && from === 'me' ? ` ±${mine.mark.acc.toFixed(0)}&nbsp;m` : ''}${late > 30 ? `<br><span class="bad">The phone gave this position ${late > 90 ? `${Math.round(late / 60)} minutes` : `${Math.round(late)} seconds`} ago.</span>` : ''}`;
 }
 function shutForm() { draft = null; if ($('form').open) $('form').close(); }
 function saveForm() {
@@ -235,11 +249,11 @@ function saveForm() {
   if (!name) return $('fname').focus();
   if (old) {
     old.name = name; if (old.mark) old.mark.note = note; else old.note = note;
-    keepPoint(old, { name, note }); if (chosen?.p === old) { chosen.name = name; if (calcFor === chosen) $('cq').value = name; }
+    keepPoint(old, { name, note }); if (chosen?.p === old) { chosen.name = name; } if (old.polys) nameStarts();
   } else {
-    const p = from === 'me' ? { name, at: mine.at, mark: { ...mine.mark, note } } : { name, at: [...place.at], mark: { time: Date.now(), note, ...(place.rough ? {} : { typed: true }) } };
+    const p = from === 'me' ? { name, at: mine.at, mark: { ...mine.mark, note } } : { name, at: [...place.at], ...(place.eh === undefined ? {} : { eh: place.eh }), mark: { time: Date.now(), note, ...(place.rough ? {} : { typed: true }) } };
     points = [p, ...points]; sortedFrom = null; keepMarks();
-    if (from === 'place' && chosen === place) { const now = asPlace(p); if (calcFor === chosen) { calcFor = now; $('cq').value = name; } if (heightOf === chosen) heightOf = now; chosen = conv = now; } // the same place, now with a name: heights that were typed for it stay
+    if (from === 'place' && chosen === place) { const now = asPlace(p); if (heightOf === chosen) heightOf = now; chosen = conv = now; } // the same place, now with a name: heights that were typed for it stay
     news(`${name} saved.`);
   }
   shutForm(); show(); draw();
@@ -249,12 +263,15 @@ let undo = null;                   // brings back what was deleted or moved last
 const undoable = text => say([], '', `${esc(text)}${btn('Undo', 'data-undo')}`);
 function remove(p) {
   if (moving) endMove(false);
-  points = points.filter(q => q !== p); if (chosen?.p === p) choose(null);
-  keepPoint(p, { gone: true }); undo = () => { points = [p, ...points]; sortedFrom = null; keepPoint(p, { gone: false }); };
+  const i = blocks.indexOf(p), b = !!p.polys;
+  if (b) { blocks = blocks.filter(q => q !== p); if (picked === p) picked = null; if (scene.on) refreshRows(); } else points = points.filter(q => q !== p);
+  if (b ? zone === p : chosen?.p === p) choose(null);
+  keepPoint(p, { gone: true }); undo = () => { if (b) { blocks = blocks.toSpliced(i, 0, p); if (scene.on) refreshRows(); } else { points = [p, ...points]; sortedFrom = null; } keepPoint(p, { gone: false }); };
   undoable(`${p.name} deleted.`); show(); draw();
 }
 let moving = null;                 // the mark that is being moved: {p, sheet}. The map slides under a cross that stays in the middle
 function startMove(p) {
+  flat();
   if (chosen && chosen.p !== p) choose(null);
   moving = { p, sheet: sheet.now }; $('movebar').hidden = false; $('movename').textContent = `Slide the map to move ${p.name}`; document.body.classList.add('moving');
   page.moved(); [view.x, view.y] = p.at; view.s = Math.max(view.s, canvas.width / 400);
@@ -262,11 +279,11 @@ function startMove(p) {
   show(); draw();
 }
 function endMove(save) {
-  const { p, sheet: was } = moving, at = follow && me ? [...me.at] : [view.x, view.y], old = { at: p.at, mark: p.mark }, high = follow && me ? phoneEh() : null;
+  const { p, sheet: was } = moving, at = follow && me ? [...me.at] : [view.x, view.y], old = { at: p.at, mark: p.mark, eh: p.eh }, high = follow && me ? phoneEh() : null;
   moving = null; $('movebar').hidden = true; document.body.classList.remove('moving');
   const put = to => { Object.assign(p, to); sortedFrom = null; if (chosen?.p === p) { chosen = conv = asPlace(p); } keepMarks(); };
   if (save && Math.hypot(at[0] - p.at[0], at[1] - p.at[1]) > 0.01) {
-    put({ at, mark: { time: Date.now(), note: p.mark.note, ...(follow && me ? { acc: me.acc, ...(high === null ? {} : { high }) } : {}) } }); // no longer where the phone measured it
+    put({ at, eh: undefined, mark: { time: Date.now(), note: p.mark.note, ...(follow && me ? { acc: me.acc, ...(high === null ? {} : { high }) } : {}) } }); // no longer where the phone measured it
     undo = () => put(old); undoable(`${p.name} moved.`);
   }
   if (upright.matches) snap(was);
@@ -274,10 +291,11 @@ function endMove(save) {
 }
 
 const ACTS = { edit: ['edit', 'Edit', p => openForm({ p })], move: ['move', 'Move', startMove], share: ['share', 'Share', p => sharePoint(p)], delete: ['trash', 'Delete', remove] };
+const actsOf = p => p.polys ? ZACTS : ACTS;
 let menuFor = null;
 function openMenu(p, x, y) { // everything that can be done with a point: by holding it, or with the three dots on its card
-  menuFor = p; const m = $('menu');
-  m.innerHTML = `<strong>${esc(p.name)}</strong>${Object.entries(ACTS).filter(([k]) => k !== 'move' || p.mark).map(([k, [i, text]]) => btn(`${icon(i)}${text}`, `role="menuitem" data-do="${k}"`)).join('')}`; // a planned point was surveyed, so it stays where it is
+  menuFor = p; const m = $('menu'), all = actsOf(p);
+  m.innerHTML = `<strong>${esc(p.name)}</strong>${Object.entries(all).filter(([k]) => k === 'move' ? p.mark : k !== 'shape' || canPlan()).map(([k, [i, text]]) => btn(`${icon(i)}${text}`, `role="menuitem" data-do="${k}"`)).join('')}`; // a planned point was surveyed, so it stays where it is
   m.hidden = false; m.style.left = `${Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, x - m.offsetWidth / 2))}px`; m.style.top = `${Math.max(8, y + 14 + m.offsetHeight > innerHeight - 8 ? y - 14 - m.offsetHeight : y + 14)}px`;
 }
 function shutMenu() { menuFor = null; $('menu').hidden = true; }
@@ -287,7 +305,7 @@ function startHold(find, x, y) { clearTimeout(hold); held1 = false; hold = setTi
 const endHold = () => clearTimeout(hold);
 
 async function share(what, instead) { // the phone's own share menu; without one, instead() is done
-  if (!navigator.share || what.files && !navigator.canShare?.(what)) return instead();
+  if (!navigator.share) return instead();
   try { await navigator.share(what); } catch (e) { if (e.name !== 'AbortError') instead(); }
 }
 function sharePoint(p) {
@@ -295,9 +313,9 @@ function sharePoint(p) {
   share({ text }, () => { copy(text, document.createElement('button')); news('Copied. Paste it into a message.'); });
 }
 function shareMarks() { // a table that UAV Planner, UAV Field, QGIS and Excel can open. The phone's height is not called EH alone, or it would be read as a measured one
-  const day = t => new Date(t).toLocaleString('sv-SE').slice(0, 16), rows = points.filter(p => p.mark || p.note).sort((a, b) => (a.mark?.time ?? Infinity) - (b.mark?.time ?? Infinity) || 0).map(p => { const [lon, lat] = proj.toLonLat(...p.at), m = p.mark; return [m ? p.name : `${p.name} (note)`, lat.toFixed(7), lon.toFixed(7), m ? day(m.time) : '', !m ? 'planned point' : m.acc !== undefined ? 'phone GPS' : m.typed ? 'typed' : 'map', m?.acc?.toFixed(0), Number.isFinite(m?.high) ? m.high.toFixed(1) : '', noteOf(p)]; }); // with its own name, a noted point would take the place of the surveyed one where the table is opened
-  const file = new File([csvText([['name', 'latitude', 'longitude', 'saved', 'position_from', 'accuracy_m', 'phone_EH_m', 'note'], ...rows])], `marks_${day(Date.now()).slice(0, 10)}.csv`, { type: 'text/csv' });
-  share({ files: [file] }, () => { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60e3); news(`${file.name} is in your downloads.`); });
+  const day = t => new Date(t).toLocaleString('sv-SE').slice(0, 16), rows = points.filter(p => p.mark || p.note).sort((a, b) => (a.mark?.time ?? Infinity) - (b.mark?.time ?? Infinity) || 0).map(p => { const [lon, lat] = proj.toLonLat(...p.at), m = p.mark; return [m ? p.name : `${p.name} (note)`, lat.toFixed(7), lon.toFixed(7), m ? day(m.time) : '', !m ? 'planned point' : m.acc !== undefined ? 'phone GPS' : m.typed ? 'typed' : 'map', m?.acc?.toFixed(0), Number.isFinite(m?.high) ? m.high.toFixed(1) : '', p.mark && p.eh !== undefined ? p.eh.toFixed(3) : '', noteOf(p)]; }); // with its own name, a noted point would take the place of the surveyed one where the table is opened
+  const file = new File([csvText([['name', 'latitude', 'longitude', 'saved', 'position_from', 'accuracy_m', 'phone_EH_m', 'ellipsoidal_height_m', 'note'], ...rows])], `marks_${day(Date.now()).slice(0, 10)}.csv`, { type: 'text/csv' });
+  deliver(file, '');
 }
 
 // ---------- the selected thing ----------
@@ -316,14 +334,15 @@ const bare = () => upright.matches ? !sheet.now : document.body.classList.contai
 function show() {
   $('gps').setAttribute('aria-pressed', follow);
   if (me && (!sortedFrom || bearing(me.at, sortedFrom).dist > 30)) { sortedFrom = me.at; points = [...points].sort((a, b) => bearing(me.at, a.at).dist - bearing(me.at, b.at).dist); } // only after walking 30 m, or the list would jump under a finger
-  showHere(); showFlight(); showList(); showPlace(); showCalc(); showChip(); showData();
+  $('solid').hidden = !canPlan();
+  showHere(); showFlight(); $('kmz').hidden = !flightNow || !canPlan(); $('kmz').textContent = `Save ${flightNow?.b.drone === 'p4' ? 'KML' : 'KMZ'} for the controller`; showList(); showBlocks(); showPlace(); showCalc(); showChip(); showData();
   if (chosen && bare() && !moving) readout(chosen.at); else $('readout').hidden = true; // the panel says the same
 }
 const asPlace = p => ({ at: p.at, name: p.name, eh: p.eh, p });
 function choose(what) { // the only way to select something, or to let go of it with null
-  if (moving) endMove(false);
-  const tool = !card && (!$('p-fly').hidden || !$('p-calc').hidden); // these two work with the place themselves; everywhere else it gets its page
-  chosen = conv = what; startAt = what && tool && !$('p-fly').hidden ? 'place' : 'me'; // in the Flight tab a tap is the takeoff place
+  if (moving) endMove(false); if (shaping) endShape(false);
+  const tool = !card && !$('p-fly').hidden; // this one works with the place itself; everywhere else it gets its page
+  chosen = what; zone = null; startAt = what && tool && !$('p-fly').hidden ? 'place' : 'me'; // in the Flight tab a tap is the takeoff place
   if (card) $('scroll').scrollTop = 0; setCard(!!what && !tool);
   show(); draw();
 }
@@ -332,7 +351,7 @@ function goTo(what) { // from the list: the map shows it together with me
   const look = () => {
     if (chosen !== what) return;
     if (me && bearing(me.at, what.at).dist < 20000) fitBox(join([[...me.at, ...me.at], [...what.at, ...what.at]]));
-    else { page.moved(); [view.x, view.y] = what.at; view.s = Math.max(view.s, canvas.width / 900); draw(); }
+    else if (page.solid) fitBox(grow([...what.at, ...what.at], 150)); else { page.moved(); [view.x, view.y] = what.at; view.s = Math.max(view.s, canvas.width / 900); draw(); }
   };
   if (upright.matches && sheet.now > 0.58) { snap(0.58); setTimeout(look, 280); } else look(); // first the map gets its room back
 }
@@ -340,8 +359,9 @@ function goTo(what) { // from the list: the map shows it together with me
 page.tap = (at, near) => {
   if (held1) return show(); // the finger was held: that opened the menu
   if (moving) { page.moved(); [view.x, view.y] = at; show(); return draw(); }
+  if (shaping) { shaping.sel = null; judge(); show(); return draw(); }
   if (chosen && (near ? near === chosen.p : pixels(chosen.at, at) < 22)) { // the same place once more: let go of it, or show its page when only the map knows about it
-    if (card || bare() || !$('p-fly').hidden || !$('p-calc').hidden) return choose(null);
+    if (card || bare() || !$('p-fly').hidden) return choose(null);
     setCard(true); return show();
   }
   choose(near ? asPlace(near) : { at, name: 'Tapped place', rough: true });
@@ -358,10 +378,12 @@ page.twisted = () => { if (headUp) setHeadUp(false); };
 page.moved = () => { follow = false; if (headUp) setHeadUp(false); $('gps').setAttribute('aria-pressed', false); };
 page.pivot = () => follow ? me.at : null;
 page.paint = u => {
+  if (scene.on) { showPhoto = layers.find(([k]) => k === 'photo')[1]; $('north').hidden = true; return scene.paint(u); }
   const inside = me ? blocks.filter(b => contains(b, me.at)) : [];
   drawBase();
-  drawBlocks(picked ? [...inside, picked] : inside);
+  drawBlocks([...inside, ...[picked, zone, shaping?.b].filter(Boolean)]); paintZone(u);
   if (me && chosen) dashed(me.at, chosen.at);
+  if (conv && !card && !$('p-calc').hidden) { spot(conv.at, 7, '#fff', '#111'); const [x, y] = scr(conv.at); label(conv.name, x, y - 13 * u); }
   drawPoints(chosen?.p);
   if (chosen && !chosen.p) { spot(chosen.at, 7, '#fff', '#111'); const [x, y] = scr(chosen.at); label(chosen.name, x, y - 13 * u); }
   if (me) {
@@ -478,12 +500,14 @@ addEventListener('resize', () => { if (upright.matches) snap(sheet.now); else $(
 
 // ---------- files ----------
 
-const keep = () => store.set('field:extra', { crs: crsKey(proj), blocks: blocks.filter(b => b.file).map(b => [b.name, b.polys, b.file]), points: points.filter(p => p.file) }).catch(() => problems.push('This phone has no room to keep the files, so add them again next time'));
+const keep = () => store.set('field:extra', { crs: crsKey(proj), blocks: blocks.filter(b => b.file && b !== shaping?.b).map(b => [b.name, b.polys, b.file, { note: b.note, ...Object.fromEntries(PLANNED.map(k => [k, b[k]])) }]), points: points.filter(p => p.file) }).catch(() => problems.push('This phone has no room to keep the files, so add them again next time'));
 function usePack(head) {
-  clear = (head.clear ?? 30) + (head.margin ?? 0); packed = true; shadeOf = '';
+  if (shaping) endShape(false); flat();
+  clear = (head.clear ?? 30) + (head.margin ?? 0); opts = readOpts(head.options); packed = true; shadeOf = '';
   const extra = [blocks.filter(b => b.file), points.filter(p => p.file || p.mark)];
-  blocks = [...head.blocks.map(b => ({ ...makeBlock(b.name, b.polys, proj), ...b })), ...extra[0]]; points = [...planned([...takeoffs().map(s => ({ name: takeoffName(s), at: s.at, start: true })), ...head.points]), ...extra[1]]; // the planned takeoff points are places to find, too
-  picked = null; if (moving) endMove(false); chosen = conv = null; startAt = 'me'; sortedFrom = null; undo = null;
+  blocks = [...packBlocks(head.blocks), ...extra[0]]; points = [...planned([...takeoffs().map(s => ({ name: takeoffName(s), at: s.at, start: true })), ...head.points]), ...extra[1]]; // the planned takeoff points are places to find, too
+  nameBlocks();
+  picked = zone = null; if (moving) endMove(false); chosen = null; setConv(null); startAt = 'me'; sortedFrom = null; undo = null;
 }
 const tell = text => say([], text);
 let stored = false;                // the app itself is kept on this phone
@@ -512,13 +536,14 @@ async function take(list) {
   remarks = r.notes; problems.push(...r.errors, ...r.missions.map(m => `${m.file}: mission files are checked in the planner on a computer`));
   if (other.length && !r.blocks.length && !r.points.length && !problems.length) problems.push('Nothing to use in these files');
   const merge = (a, b) => [...a.filter(o => o.mark || !b.some(n => n.name === o.name || n.file === o.file)), ...b];
+  if (canPlan()) for (const b of r.blocks) try { settle(b); } catch (e) { problems.push(`${b.name}: ${e.message}`); }
   blocks = merge(blocks, r.blocks); points = merge(points, r.points); sortedFrom = null; if (chosen && !points.includes(chosen.p)) choose(null);
   await keep();
   showLayers(); say(problems, '', remarks.map(esc).join('<br>')); show(); if (!added || !me || !inMap(me.at) || !toMe()) fit(r.blocks.length ? r.blocks : null);
 }
 async function wipe() { // the marks stay: they were made here, and each has its own Delete
-  if (moving) endMove(false); await bringBack();
-  G = null; GEO = null; photos = null; blocks = []; points = points.filter(p => p.mark); picked = chosen = conv = null; startAt = 'me'; packed = false; problems = []; anchor = null; shadeOf = '';
+  if (moving) endMove(false); if (shaping) endShape(false); flat(); await bringBack();
+  opts = null; zone = null; G = null; GEO = null; photos = null; blocks = []; points = points.filter(p => p.mark); picked = chosen = null; setConv(null); startAt = 'me'; packed = false; problems = []; anchor = null; shadeOf = '';
   await store.set('field:pack', undefined); await store.set('field:extra', undefined);
   say([]); show(); draw();
 }
@@ -539,21 +564,24 @@ $('q').addEventListener('keydown', e => { if (e.key !== 'Enter') return; const a
 $('place').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if ('dial' in b.dataset) { dialNorth = !dialNorth; try { localStorage.setItem('uav-dial', dialNorth ? 'north' : ''); } catch { /* private window */ } return show(); }
-  if ('calc' in b.dataset) { openTab('calc'); return show(); }
+  if (b.dataset.zone) { if (b.dataset.zone === 'fly') flyBlock(zone); else if (b.dataset.zone === 'shape') startShape(zone); else { const box = grow(zone.box, 60); toSolid(box); } return; }
   if ('off' in b.dataset) startAt = 'place'; else if (b.dataset.fly) picked = blocks[b.dataset.fly]; else return;
   openTab('fly'); show(); draw();
 });
 $('chip').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if ('drop' in b.dataset) return choose(null); setCard(true); document.body.classList.remove('full'); if (upright.matches && !sheet.now) snap(0.58); show(); });
 $('startat').addEventListener('click', e => { const b = e.target.closest('[data-from]'); if (b) { startAt = b.dataset.from; show(); } }); // the height follows: the phone's own where I stand, the DEM elsewhere
-$('cardhead').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) { if (upright.matches && !sheet.now) snap(0.58); } else if ('drop' in b.dataset) choose(null); else if (chosen?.p) { const r = b.getBoundingClientRect(); openMenu(chosen.p, r.right, r.bottom - 10); } });
+$('cardhead').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) { if (upright.matches && !sheet.now) snap(0.58); } else if ('drop' in b.dataset) choose(null); else if (chosen?.p || zone) { const r = b.getBoundingClientRect(); openMenu(chosen?.p || zone, r.right, r.bottom - 10); } });
 $('which').addEventListener('click', e => { const b = e.target.closest('[data-which]'); if (b) { onlyMarks = b.dataset.which === 'marks'; showList(); } });
 $('shareall').addEventListener('click', shareMarks);
-$('cq').addEventListener('focus', () => { untold = !chosen; if (upright.matches) snap(0.88); }); $('cq').addEventListener('input', typeCalc);
-$('cq').addEventListener('keydown', e => { if (e.key !== 'Enter') return; const all = $('hits').hidden ? [] : $('hits').children; if (!chosen && all.length === 1) all[0].click(); else $('cq').blur(); });
-$('hits').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) goTo(asPlace(offered[b.dataset.i])); });
+$('cq').addEventListener('focus', () => { untold = !conv; if (upright.matches) snap(0.88); }); $('cq').addEventListener('input', typeCalc);
+$('cq').addEventListener('keydown', e => { if (e.key !== 'Enter') return; const all = $('hits').hidden ? [] : $('hits').children; if (!conv && all.length === 1) all[0].click(); else $('cq').blur(); });
+$('hits').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) setConv(asPlace(offered[b.dataset.i])); });
+for (const id of ['eh', 'oh']) $(id).addEventListener('input', showCalc);
+$('savecalc').addEventListener('click', saveCalc);
 $('gps').addEventListener('click', () => { // the selected place stays: this only moves the map
   const again = follow && me; wanted = true;
   if (watchId === null) startGps();
+  else if (scene.on) toMe();
   else if (again && headUp) { setHeadUp(false); turnTo(0); }
   else if (again && heading !== null) { setHeadUp(true); turnTo(-heading * RAD); } // pressed again: the map turns with the phone
   else if (me) toMe();
@@ -566,20 +594,21 @@ $('from').addEventListener('change', () => { if ($('from').value === 'gps') { st
 
 // ---------- the list: swipe a line for Edit and Delete ----------
 
-const ACTS_WIDE = 152;                  // of the two buttons
-let swiped = null, swipe = null;   // swiped: the open line {p, side}. swipe: the finger on the list
-const acts = side => `<div class="acts" style="justify-content:${side < 0 ? 'flex-end' : 'flex-start'}">${btn('Edit', 'data-do="edit"')}${btn('Delete', 'data-do="delete"')}</div>`;
+const ACTS_WIDE = 84;              // of the button
+let swiped = null, swipe = null;   // swiped: the open line {p, side, el}. swipe: the finger on the list
+const acts = side => `<div class="acts" style="justify-content:${side < 0 ? 'flex-end' : 'flex-start'}">${side < 0 ? btn(icon('trash'), 'data-do="delete" aria-label="Delete"') : btn(icon('edit'), 'data-do="edit" aria-label="Edit"')}</div>`; // to the left: delete. To the right: edit
 const slid = x => `--x:${x}px;--k:${x < 0 ? 1 + x / ACTS_WIDE : 1}`; // to the left the numbers fade and the name stays, so it is clear what will be deleted
 function slide(row, x, glide) { row.classList.toggle('glide', !!glide); row.style = x ? slid(x) : ''; }
-function shutSwipe() { if (!swiped) return; const row = $('plist').querySelector('.prow.open'); swiped = null; if (row) { row.classList.remove('open'); slide(row, 0, true); } }
-$('plist').addEventListener('touchstart', e => {
-  endHold(); const row = e.target.closest('.prow'), p = row && listed[row.dataset.i], t = e.touches[0];
+function shutSwipe() { if (!swiped) return; const row = swiped.el.querySelector('.prow.open'); swiped = null; if (row) { row.classList.remove('open'); slide(row, 0, true); } }
+function swipeList(el, open) {
+el.addEventListener('touchstart', e => {
+  endHold(); const row = e.target.closest('.prow'), p = row && el.items[row.dataset.i], t = e.touches[0];
   if (e.touches.length > 1 || !p || e.target.closest('.acts')) { swipe = null; return; }
   if (swiped && swiped.p !== p) shutSwipe();
-  swipe = points.includes(p) ? { row, p, x: t.clientX, y: t.clientY, from: swiped ? swiped.side * ACTS_WIDE : 0, to: null, last: [] } : null; // a typed position is no point yet
+  swipe = points.includes(p) || p.polys ? { row, p, x: t.clientX, y: t.clientY, from: swiped ? swiped.side * ACTS_WIDE : 0, to: null, last: [] } : null; // a typed position is no point yet
   if (swipe) startHold(() => swipe && swipe.to === null ? p : null, t.clientX, t.clientY);
 }, { passive: true });
-$('plist').addEventListener('touchmove', e => {
+el.addEventListener('touchmove', e => {
   if (!swipe) return;
   const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
   if (Math.hypot(dx, dy) > 9) endHold();
@@ -590,31 +619,34 @@ $('plist').addEventListener('touchmove', e => {
   swipe.last.push([t.clientX, e.timeStamp]); if (swipe.last.length > 5) swipe.last.shift();
   slide(swipe.row, x);
 }, { passive: false });
-for (const type of ['touchend', 'touchcancel']) $('plist').addEventListener(type, e => {
+for (const type of ['touchend', 'touchcancel']) el.addEventListener(type, e => {
   endHold(); const s = swipe; swipe = null;
   if (held1) { if (e.cancelable) e.preventDefault(); return; }
   if (!s || s.to === null) return;
   if (e.cancelable) e.preventDefault(); // no tap
-  const [a, b] = [s.last[0], s.last.at(-1)], v = b[1] > a[1] ? (b[0] - a[0]) / (b[1] - a[1]) : 0, side = Math.sign(s.to), open = side && (Math.abs(v) > 0.3 ? Math.sign(v) === side : Math.abs(s.to) > ACTS_WIDE * 0.4);
-  swiped = open ? { p: s.p, side } : null; s.row.classList.toggle('open', !!open); slide(s.row, open ? side * ACTS_WIDE : 0, true);
+  const [a, b] = [s.last[0], s.last.at(-1)], v = b[1] > a[1] ? (b[0] - a[0]) / (b[1] - a[1]) : 0, side = Math.sign(s.to), open = side && (Math.abs(v) > 0.3 ? Math.sign(v) === side : Math.abs(s.to) > ACTS_WIDE * 0.5);
+  swiped = open ? { p: s.p, side, el } : null; s.row.classList.toggle('open', !!open); slide(s.row, open ? side * ACTS_WIDE : 0, true);
 });
-$('plist').addEventListener('click', e => { // the whole line can be tapped
-  const row = e.target.closest('.prow'), p = row && listed[row.dataset.i], act = e.target.closest('[data-do]'); if (!p) return;
-  if (act) { swiped = null; showList(); return ACTS[act.dataset.do][2](p); }
+el.addEventListener('click', e => { // the whole line can be tapped
+  const row = e.target.closest('.prow'), p = row && el.items[row.dataset.i], act = e.target.closest('[data-do]'); if (!p) return;
+  if (act) { swiped = null; show(); return actsOf(p)[act.dataset.do][2](p); }
   if (swiped) return shutSwipe();
-  goTo(p === typed ? typed : asPlace(p));
+  open(p);
 });
-$('plist').addEventListener('contextmenu', e => { e.preventDefault(); const p = listed[e.target.closest('.prow')?.dataset.i]; if (e.pointerType === 'mouse' && points.includes(p)) openMenu(p, e.clientX, e.clientY); });
+el.addEventListener('contextmenu', e => { e.preventDefault(); const p = el.items[e.target.closest('.prow')?.dataset.i]; if (e.pointerType === 'mouse' && p && p !== typed) openMenu(p, e.clientX, e.clientY); });
+}
+swipeList($('plist'), p => goTo(p === typed ? typed : asPlace(p))); swipeList($('blist'), b => openBlock(b));
 
-// holding a point on the map
+// holding a point or a block on the map
 const pointNear = at => { const p = points.map(p => ({ p, d: pixels(p.at, at) })).sort((a, b) => a.d - b.d)[0]; return p?.d < 24 ? p.p : null; };
+const thingAt = at => at && (pointNear(at) || [zone, picked, ...blocks].find(b => b && contains(b, at)) || null), under = e => page.solid ? page.solid.aim(e)?.at : world(e);
 let holdAt = null;
-canvas.addEventListener('pointerdown', e => { shutMenu(); held1 = false; if (moving || e.button || !e.isPrimary) return endHold(); holdAt = [e.clientX, e.clientY]; const at = world(e); startHold(() => pointNear(at), e.clientX, e.clientY); });
+canvas.addEventListener('pointerdown', e => { shutMenu(); held1 = false; if (moving || shaping || e.button || !e.isPrimary) return endHold(); holdAt = [e.clientX, e.clientY]; const at = under(e); startHold(() => thingAt(at), e.clientX, e.clientY); });
 canvas.addEventListener('pointermove', e => { if (holdAt && Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 9) endHold(); });
 for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, endHold);
-canvas.addEventListener('contextmenu', e => { e.preventDefault(); const p = e.pointerType === 'mouse' && !moving && pointNear(world(e)); if (p) openMenu(p, e.clientX, e.clientY); });
+canvas.addEventListener('contextmenu', e => { e.preventDefault(); const p = e.pointerType === 'mouse' && !moving && !shaping && thingAt(under(e)); if (p) openMenu(p, e.clientX, e.clientY); });
 
-$('menu').addEventListener('click', e => { const b = e.target.closest('[data-do]'), p = menuFor; if (!b || !p) return; shutMenu(); ACTS[b.dataset.do][2](p); });
+$('menu').addEventListener('click', e => { const b = e.target.closest('[data-do]'), p = menuFor; if (!b || !p) return; shutMenu(); actsOf(p)[b.dataset.do][2](p); });
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#menu')) shutMenu(); }, true);
 addEventListener('keydown', e => { if (e.key === 'Escape') shutMenu(); });
 $('rec').addEventListener('click', record);
@@ -635,10 +667,10 @@ async function keepOffline() { // the first time it is opened from the home scre
   if (!window.DecompressionStream) return say(['This phone is too old for the app. Update its system and browser']);
   await loadEgm(EGM96);
   try {
-    edits = await store.get('field:edits') || {};
+    edits = await store.get('field:edits') || {}; zones = await store.get('field:zones') || {};
     const buf = await store.get('field:pack'), extra = await store.get('field:extra');
     if (buf) usePack(await openPack(buf));
-    if (extra) { const from = crsFrom(extra.crs), go = p => sameCrs(from, proj) ? p : proj.fromLonLat(...from.toLonLat(...p)); if (!buf) proj = from; if (!anchor && extra.blocks[0]) anchor = proj.toLonLat(...extra.blocks[0][1][0][0][0]); blocks.push(...extra.blocks.map(([name, polys, file]) => ({ ...makeBlock(name, polys, from), file }))); points.push(...extra.points.map(p => ({ ...p, at: go(p.at) }))); }
+    if (extra) { const from = crsFrom(extra.crs), go = p => sameCrs(from, proj) ? p : proj.fromLonLat(...from.toLonLat(...p)); if (!buf) proj = from; if (!anchor && extra.blocks[0]) anchor = proj.toLonLat(...extra.blocks[0][1][0][0][0]); blocks.push(...extra.blocks.map(([name, polys, file, more]) => ({ ...makeBlock(name, polys, from), ...more, file }))); points.push(...extra.points.map(p => ({ ...p, at: go(p.at) }))); }
   } catch (e) { problems.push(`The saved files could not be opened: ${e.message}`); }
   try { const marks = await store.get('field:marks') || []; if (marks.length) adopt(...marks[0].lonlat); points.push(...marks.map(({ lonlat, ...p }) => ({ ...p, at: proj.fromLonLat(...lonlat) }))); } catch (e) { problems.push(`The marks could not be opened: ${e.message}`); }
   showConvert(); say(problems); show(); fit(); somewhere(); draw();

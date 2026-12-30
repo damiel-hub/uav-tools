@@ -1,5 +1,5 @@
 // Keeps the whole app on the device, so it opens without a network.
-const CACHE = 'uav-tools', FILES = ['index.html', 'field.html', 'style.css', 'egm96.js', 'core.js', 'mission.js', 'geotiff.js', 'data.js', 'shape.js', 'map.js', 'menu.js', 'view3d.js', 'planner.js', 'gcps.js', 'pdf.js', 'pages.js', 'field.js', 'manifest.json', 'icon.png'];
+const CACHE = 'uav-tools', FILES = ['index.html', 'field.html', 'style.css', 'egm96.js', 'core.js', 'mission.js', 'geotiff.js', 'data.js', 'shape.js', 'map.js', 'menu.js', 'view3d.js', 'planner.js', 'gcps.js', 'pdf.js', 'pages.js', 'areas.js', 'field.js', 'manifest.json', 'icon.png'];
 
 const get = async f => { const r = await fetch(f, { cache: 'no-cache' }); if (!r.ok) throw new Error(f); return r; };
 async function refresh() { // all files or none: a half-finished update in weak reception must never leave a broken app behind

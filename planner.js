@@ -587,14 +587,6 @@ page.hover = at => { tip = at; if (tool) draw(); };
 
 // ---------- map ----------
 
-function redLayer(r) { // cells too close to the ground, as a small picture that is stretched over the map
-  const c = document.createElement('canvas'), g = c.getContext('2d');
-  c.width = r.t.w; c.height = r.t.h;
-  const img = g.createImageData(c.width, c.height), px = new Uint32Array(img.data.buffer);
-  r.close.forEach((v, k) => { if (v) px[k] = 0xb42b25e0; });
-  g.putImageData(img, 0, 0);
-  return c;
-}
 let overlay = '', sheet = null; // overlay: what is shown in colour, 'cover' (how many photos see a place), 'fine' (size of a pixel there) or nothing. sheet: that as a picture of the part of the map that is on screen, and some more around it
 const FINE = ['#3b4cc0', '#1fa3c9', '#3fae5a', '#f2cf1d', '#f07b1a', '#a3148f'], COVER = ['#f2a600', '#00b894']; // the last colour of FINE: coarser than allowed
 const cmAt = up => up * DRONES[opts.drone].sensor / DRONES[opts.drone].px / DRONES[opts.drone].focal * 100;

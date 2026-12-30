@@ -21,7 +21,7 @@ header>div{position:relative;flex:none}header #files{inset:0;width:100%;height:1
 @media(orientation:portrait){body.low #status{bottom:calc(var(--sheet) + 14px)}}
 #panel{background:var(--pane)}
 header{display:flex;align-items:center;gap:8px;padding:0 10px 0 4px;background:var(--bg);border-bottom:1px solid var(--line)}
-header nav{flex:1}nav button{min-height:50px;padding:6px 8px}
+header nav{flex:1}nav button{flex:auto;min-height:50px;padding:6px 3px;font-size:15.5px}
 #scroll{padding:12px 12px 26px}#scroll section{gap:12px}
 #offline{font-size:14px;padding:9px 16px;background:#fff8e1}
 #mapbox .ib,.ib{width:46px;height:46px;min-width:46px;min-height:46px}
@@ -31,11 +31,13 @@ header nav{flex:1}nav button{min-height:50px;padding:6px 8px}
 #chip .sel{display:flex;align-items:center;margin:-5px -11px 0 0}#mapbox #chip button{border:0;background:none;min-height:44px;padding:0}#chip [data-open]{display:flex;gap:6px;font-size:17px;font-weight:700;white-space:nowrap}#chip [data-open] span:first-child{overflow:hidden;text-overflow:ellipsis}#chip [data-open] span+span{flex:none}#mapbox #chip [data-drop]{flex:none;width:44px;min-width:44px}
 #cardhead{flex:1;display:flex;align-items:center;gap:6px;min-height:50px;padding-left:12px}#cardhead h2{flex:1;font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cardhead button{flex:none;width:46px;min-width:46px;padding:0;border:0;background:none}#cardhead span{white-space:nowrap;font-weight:600}
 body.card #scroll>section:not(#p-place){display:none}
-#movebar{position:absolute;left:10px;top:calc(10px + env(safe-area-inset-top));max-width:calc(100% - 76px);display:grid;gap:8px;padding:10px 12px;border-radius:11px;background:#fffffff2;border:1px solid #b9bec3}#mapbox #movebar .main{background:var(--act);color:#fff}body.moving #rec,body.moving #chip{display:none}
+#gl{position:absolute;inset:0;width:100%;height:100%}#gl+#map{position:relative}#solid{font-size:16px}body.solid #scale,body.solid #laybtn{display:none}@media(orientation:portrait){#gl{height:calc(100% - 14px)}}
+#shapebar,#movebar{position:absolute;left:10px;top:calc(10px + env(safe-area-inset-top));max-width:calc(100% - 76px);display:grid;gap:8px;padding:10px 12px;border-radius:11px;background:#fffffff2;border:1px solid #b9bec3}#shapebar strong{font-size:17px}#shapebar span{font-size:14.5px;line-height:1.35}#shapebar .ib{color:var(--bad)}#mapbox #shapebar .main,#mapbox #movebar .main{background:var(--act);color:#fff}body.moving #rec,body.moving #chip{display:none}
 #menu{position:fixed;z-index:6;min-width:184px;max-width:260px;display:grid;padding:6px;border-radius:12px;background:#fff;border:1px solid #b9bec3;box-shadow:0 4px 20px #0005}#menu strong{padding:6px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#menu button{justify-content:flex-start;gap:12px;min-height:48px;border:0;background:none}#menu button:active{background:var(--field)}#menu [data-do=delete]{color:var(--bad)}
 dialog{width:min(420px,calc(100% - 24px));margin:calc(12px + env(safe-area-inset-top)) auto auto;padding:16px;border:0;border-radius:14px;box-shadow:0 6px 30px #0006;color:var(--ink)}dialog[open]{display:grid;gap:14px}dialog::backdrop{background:#0006}#ftitle{outline:none}#fwhere{font-size:15px}
 .seg{display:grid;grid-template-columns:auto minmax(0,1fr)}.seg button{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.seg button:first-child{border-radius:7px 0 0 7px}.seg button:last-child{border-radius:0 7px 7px 0;border-left:0}.seg button[aria-pressed=true]{background:var(--act);color:#fff;border-color:var(--act);font-weight:700}
 .tiles{grid-template-columns:1fr 1fr}.tiles b{font-size:29px}.tiles b small{font-size:16px}.tiles span{font-size:13.5px}
+.four{display:grid;grid-template-columns:52px 1fr 1fr;gap:6px;align-items:center}.four>span{font-size:13px;color:var(--mut);text-align:center}.four>div{background:var(--pane);border-radius:9px;padding:9px 4px;text-align:center;font-size:22px;font-weight:700;line-height:1.2;white-space:nowrap}.four>div small{font-size:14px;font-weight:600}.four .src{display:grid;justify-items:center;line-height:1.2}.four .src .i{width:25px;height:25px;color:var(--ink)}.four .warn{background:var(--f);color:var(--k)}
 .acc{padding:1px 8px;border-radius:99px;font-size:13.5px;white-space:nowrap;font-weight:600;color:var(--k);background:var(--f)}
 .box dl{grid-template-columns:6em 1fr;font-size:15px;gap:0}.box dt,.box dd{border-top:1px solid var(--line);padding:5px 0;min-height:40px;display:flex;align-items:center}.box dd.copy button{border:0;background:none;color:var(--act);min-width:46px;min-height:42px;padding:0}
 #layers{position:absolute;right:64px;top:calc(10px + env(safe-area-inset-top));width:min(290px,calc(100% - 74px));max-height:calc(100% - 34px);overflow-y:auto;z-index:1;background:#fff;border:1px solid #b9bec3;border-radius:11px;box-shadow:0 3px 14px #0004;padding:4px 8px 8px 12px}
@@ -47,18 +49,20 @@ dialog{width:min(420px,calc(100% - 24px));margin:calc(12px + env(safe-area-inset
 summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;color:var(--act)}summary::before{content:"";width:8px;height:8px;border:solid var(--act);border-width:0 2px 2px 0;transform:rotate(-45deg);flex:none}details[open]>summary::before{transform:rotate(45deg)}
 #way{display:flex;align-items:center;gap:14px}#way .big{flex:1;white-space:nowrap}#way .dial{width:86px;min-height:96px;flex:none;flex-direction:column;border:0;background:none;padding:0;font-size:13px;line-height:1.3;color:var(--act)}#dial{width:72px;height:72px;pointer-events:none}
 .prow{position:relative;overflow:hidden;border-top:1px solid var(--line)}.prow .front{position:relative;width:100%;min-height:50px;display:grid;grid-template-columns:minmax(0,1fr) auto 5.2em;gap:10px;justify-content:stretch;text-align:right;padding:4px 2px;border:0;border-radius:0;background:var(--bg);touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.prow .front{transform:translateX(var(--x,0px))}.front b{transform:translateX(max(0px,-1*var(--x,0px)));text-align:left;color:var(--act);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.front small{display:block;font-size:13.5px;font-weight:400;color:var(--mut);overflow:hidden;text-overflow:ellipsis}.front span{opacity:var(--k,1)}.prow.glide *{transition:transform .18s ease-out,opacity .18s}.prow.on .front{background:#e8f0fa}
-.acts{position:absolute;inset:0;display:flex}.acts button{width:76px;padding:0;border:0;border-radius:0;color:#fff;background:#565b61}.acts [data-do=delete]{background:var(--bad)}
+.acts{position:absolute;inset:0;display:flex}.acts button{width:84px;padding:0;border:0;border-radius:0;color:#fff;background:#565b61}.acts [data-do=delete]{background:var(--bad)}
 @media(orientation:landscape){body{grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(0,1fr)}#grip{display:none}body.full{grid-template:minmax(0,1fr)/minmax(0,1fr)}body.full #panel{display:none}}
 </style>
 </head>
 <body>
 <div id="mapbox">
+  <canvas id="gl" hidden></canvas>
   <canvas id="map" aria-label="Map"></canvas>
   <div id="chip" hidden></div>
   <div class="tools">
     <button id="big" class="ib" type="button" data-icon="fit" aria-label="Map on the whole screen" aria-pressed="false"></button>
     <button id="laybtn" class="ib" type="button" data-icon="layers" aria-label="Map layers" aria-expanded="false" aria-controls="layers"></button>
     <button id="zall" class="ib" type="button" data-icon="all" aria-label="Show everything"></button>
+    <button id="solid" class="ib" type="button" aria-label="3D view" hidden>3D</button>
     <button id="north" class="ib" type="button" data-icon="north" aria-label="Turn the map back to north" hidden></button>
   </div>
   <div id="layers" hidden></div>
@@ -67,6 +71,7 @@ summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;c
   <button id="readout" type="button" hidden></button>
   <button id="rec" class="ib" type="button" data-icon="pin" aria-label="Save a mark: the place you tapped, or where you stand"></button>
   <div id="movebar" hidden><strong id="movename"></strong><div class="row"><button id="movestop" type="button">Cancel</button><button id="moveset" class="main" type="button">Set here</button></div></div>
+  <div id="shapebar" hidden><strong id="shapename"></strong><span id="shapestate"></span><div class="row"><button id="shapestop" type="button">Cancel</button><button id="shapesave" class="main" type="button">Save</button><button id="shapedrop" class="ib" type="button" data-icon="trash" aria-label="Delete this corner" hidden></button></div></div>
   <button id="gps" class="ib" type="button" data-icon="me" aria-label="My location" aria-pressed="false"></button>
 </div>
 <div id="panel">
@@ -76,6 +81,7 @@ summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;c
     <nav id="tabs" role="tablist">
       <button id="t-here" role="tab" type="button" aria-controls="p-here" aria-selected="true">Here</button>
       <button id="t-find" role="tab" type="button" aria-controls="p-find" aria-selected="false">Points</button>
+      <button id="t-area" role="tab" type="button" aria-controls="p-area" aria-selected="false">Blocks</button>
       <button id="t-fly" role="tab" type="button" aria-controls="p-fly" aria-selected="false">Flight</button>
       <button id="t-calc" role="tab" type="button" aria-controls="p-calc" aria-selected="false">Convert</button>
     </nav>
@@ -98,6 +104,9 @@ summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;c
       </div>
     </section>
     <section id="p-place" aria-label="Selected place" hidden><div id="place" class="box"></div></section>
+    <section id="p-area" role="tabpanel" aria-labelledby="t-area" hidden>
+      <div class="box"><div id="blist" role="list"></div><p id="noblock" class="mut">No blocks yet. Add a field package with +.</p><button id="newblock" type="button" hidden>New block</button></div>
+    </section>
     <section id="p-fly" role="tabpanel" aria-labelledby="t-fly" hidden>
       <p id="nofly" class="box"></p>
       <div id="rc" class="box" hidden>
@@ -108,20 +117,20 @@ summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;c
         </div>
         <label class="f" id="ownbox" hidden>EH (ellipsoidal height) of the takeoff point in m, for example from the drone's RTK<input id="own" type="number" inputmode="decimal" step="any"></label>
         <div id="set" class="card"></div>
+        <button id="kmz" class="main" type="button" hidden></button>
       </div>
     </section>
     <section id="p-calc" role="tabpanel" aria-labelledby="t-calc" hidden>
       <div class="box">
-        <label class="f">Point name or coordinates, or tap the map<input id="cq" type="search" enterkeyhint="done" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="23 58 26.4  120 58 55.2"></label>
+        <label class="f">From the GNSS: coordinates in any form, or a point name<input id="cq" type="search" enterkeyhint="done" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="23 58 26.4  120 58 55.2"></label>
         <div id="hits" class="row" hidden></div>
-        <div id="cres"></div>
-      </div>
-      <div class="box">
         <div class="two">
           <label class="f">EH, ellipsoidal (m)<input id="eh" type="number" inputmode="decimal" step="any"></label>
           <label class="f">OH, sea level (m)<input id="oh" type="number" inputmode="decimal" step="any"></label>
         </div>
         <p id="nout" class="mut"></p>
+        <div id="cres"></div>
+        <button id="savecalc" class="main" type="button" hidden>Save as a mark</button>
       </div>
       <div class="box"><h2>RTK base station</h2>
         <label class="f">Antenna height above the mark (m)<input id="mast" type="number" inputmode="decimal" step="any"></label>
@@ -144,7 +153,10 @@ summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;c
 <script src="core.js"></script>
 <script src="geotiff.js"></script>
 <script src="data.js"></script>
+<script src="mission.js"></script>
 <script src="map.js"></script>
+<script src="view3d.js"></script>
+<script src="areas.js"></script>
 <script src="field.js"></script>
 </body>
 </html>

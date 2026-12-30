@@ -4,7 +4,8 @@
 // Positions in here are metres east and north of the terrain's north-west corner (north is negative), and orthometric heights.
 
 const scene = (() => {
-  const HALF = Math.tan(20 * RAD), SHEET = 4096, SKY = [0.86, 0.9, 0.94];           // HALF: half the field of view; SHEET: pixels along one side of a photo sheet
+  const lead = () => page.lead ? page.lead() : picked; // the block that stands out
+  const HALF = Math.tan(20 * RAD), SHEET = page.turns || matchMedia('(pointer:coarse)').matches ? 2048 : 4096, SKY = [0.86, 0.9, 0.94];           // HALF: half the field of view; SHEET: pixels along one side of a photo sheet
   const cam = { x: 0, y: 0, z: 0, dist: 1500, turn: 0, tilt: 35 * RAD };           // looks at x, y, z from `dist` metres away. turn: compass direction it looks in; tilt: how steeply down
   let gl = null, prog = null, mesh = null, buf = null, blank = null, most = 0;      // things on the graphics card
   let land = null;                                                                  // {of, levels, first, top}: the ground at 2, 4, 8... m
@@ -181,7 +182,7 @@ const scene = (() => {
     const put = (list, a, b, hex, wide, solid = 1) => list.push(...a, ...b, ...rgba(hex, solid), wide), path = (pts, hex, wide) => { for (let i = 1; i < pts.length; i++) { put(under, pts[i - 1], pts[i], '#ffffff', wide + 2.4, 0.9); put(lines, pts[i - 1], pts[i], hex, wide); } };
     for (const [b, s] of skins) if (!rows.some(r => r.block === b)) { gl.deleteTexture(s.tex); skins.delete(b); }
     for (const r of rows) {
-      const strong = r.block === picked, from = walls.length / 7;
+      const strong = r.block === lead(), from = walls.length / 7;
       for (const ring of r.block.polys.flat()) {
         path(ring.map(p => place(p, r.h)), strong ? '#0b4f94' : '#3d78b0', strong ? 3 : 1.8);
         for (let i = 1; i < ring.length; i++) { // the wall from the block's edge down to the ground, or up to it in red where the ground is higher
@@ -202,7 +203,7 @@ const scene = (() => {
     }
     if (mission?.path) { path(mission.path.map(([x, y, z]) => place([x, y], z)), '#0a7d2c', 2.2); for (const [a, b] of mission.bad) put(over, place(a, a[2]), place(b, b[2]), '#e0252b', 6); }
     buf.wall.set(walls); buf.line.set([...under, ...lines]); buf.over.set(over);
-    built = { rows, picked, checks, shown, G, parts, mission, under: under.length / 11 };
+    built = { rows, picked: lead(), checks, shown, G, parts, mission, under: under.length / 11 };
   }
 
   // ---------- camera ----------
@@ -255,7 +256,7 @@ const scene = (() => {
   function paint(u) {
     if (!G) return;
     if (land?.of !== G) { loadLand(); built = null; pics.of = null; }
-    if (!built || built.rows !== rows || built.picked !== picked || built.checks !== checks || built.shown !== shown) build();
+    if (!built || built.rows !== rows || built.picked !== lead() || built.checks !== checks || built.shown !== shown) build();
     const c = $('gl'), v = pose(), { W, H } = v, at0 = [cam.x, cam.y, cam.z], use = p => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.u.M, false, v.M); gl.uniform3fv(p.u.at0, at0); return p.u; };
     const from = performance.now(), w = coarse ? W >> 1 : W, h = coarse ? H >> 1 : H;
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
@@ -297,7 +298,7 @@ const scene = (() => {
     const write = (p, text, up, size = 13, always = false) => { const s = see(v, p); if (s && s[0] > 0 && s[0] < v.W && s[1] > 0 && s[1] < v.H && (free(s[0], s[1] - up * u, text, size) || always)) label(text, s[0], s[1] - up * u, size); };
     const mark = (p, ...look) => { const s = see(v, p); if (s) dot(s[0], s[1], ...look); return s; }, onGround = ([x, y], z = 1) => { const p = place([x, y], 0); p[2] = (groundAt(p[0], p[1]) ?? cam.z) + z; return p; };
     ctx.clearRect(0, 0, v.W, v.H);
-    const r = rows.find(r => r.block === picked), home = r?.home && !r.home.error ? r.home : null;
+    const r = rows.find(r => r.block === lead()), home = r?.home && !r.home.error ? r.home : null;
     if (r) write(place(middle(r.block), r.h), `${r.name}  ${(r.h + r.n).toFixed(1)} m`, 8, 15, true);
     if (home) {
       const t = r.block.takeoff, m = r.route.pts[r.route.pts.length - 1], top = place(home.way.at, home.way.z), h = home.way.z + (geoidAt(...home.way.at) ?? 0);
@@ -305,10 +306,11 @@ const scene = (() => {
       mark(top, 5, '#fff', '#111'); write(top, `Highest on the way ${h.toFixed(0)} m`, 10);
     }
     if (r?.near) { const p = place(r.t.at, r.h); mark(p, 8, null, '#fff', 5); mark(p, 8, null, '#c0151b'); write(p, 'Worst spot', 14); }
-    for (const s of takeoffs()) { const p = onGround(s.at), see1 = clearTo(v, p); mark(p, s.list.includes(picked) ? 7 : 5, see1 ? '#111' : 'rgba(17,17,17,.35)'); if (see1 || s.list.includes(picked)) write(p, takeoffName(s), -18); }
+    for (const s of takeoffs()) { const p = onGround(s.at), see1 = clearTo(v, p); mark(p, s.list.includes(lead()) ? 7 : 5, see1 ? '#111' : 'rgba(17,17,17,.35)'); if (see1 || s.list.includes(lead())) write(p, takeoffName(s), -18); }
     for (const b of rows) if (b !== r) write(place(middle(b.block), b.h), b.name, 4);
-    for (const p of points) { const at = onGround(p.at), s = see(v, at); if (!s || s[2] > 5000 || s[0] < 0 || s[0] > v.W || s[1] < 0 || s[1] > v.H || !clearTo(v, at)) continue; dot(s[0], s[1], 4.5, '#ffe14d', '#111', 1.5); if (s[2] < 2500) write(at, p.name, 9, 12); }
-    if (conv && !$('p-conv').hidden) { const p = onGround(conv.at); mark(p, 7, '#fff', '#111'); write(p, conv.name || 'This position', 13); }
+    for (const p of points) { const at = onGround(p.at), s = see(v, at); if (!s || s[2] > 5000 || s[0] < 0 || s[0] > v.W || s[1] < 0 || s[1] > v.H || !clearTo(v, at)) continue; dot(s[0], s[1], 4.5, p.mark ? '#d81b7a' : '#ffe14d', p.mark ? '#fff' : '#111', 1.5); if (s[2] < 2500) write(at, p.name, 9, 12); }
+    for (const s of page.spots?.() || []) { const p = onGround(s.at); mark(p, ...s.look); if (s.name) write(p, s.name, 13, 13, true); }
+    if (conv && !($('p-conv')?.hidden ?? true)) { const p = onGround(conv.at); mark(p, 7, '#fff', '#111'); write(p, conv.name || 'This position', 13); }
     ctx.save(); ctx.translate(46 * u, v.H - 70 * u); ctx.rotate(-cam.turn); // north
     ctx.beginPath(); ctx.moveTo(0, -20 * u); ctx.lineTo(8 * u, 8 * u); ctx.lineTo(0, 3 * u); ctx.lineTo(-8 * u, 8 * u); ctx.closePath(); ctx.lineWidth = 4 * u; ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.fillStyle = '#111'; ctx.fill(); ctx.restore();
     label('N', 46 * u - Math.sin(cam.turn) * 31 * u, v.H - 65 * u - Math.cos(cam.turn) * 31 * u, 13);
@@ -317,7 +319,7 @@ const scene = (() => {
   // ---------- mouse, fingers, keys ----------
 
   const held = new Map();
-  let travel = 0, moving = false, many = false;
+  let travel = 0, moving = false, many = false, finger = false; // finger: on a phone, where one finger moves the ground, as on the flat map
   const limit = () => { cam.tilt = Math.min(89 * RAD, Math.max(2 * RAD, cam.tilt)); cam.dist = Math.min(4e4, Math.max(40, cam.dist)); };
   function slide(dx, dy) { // the ground follows the mouse
     const v = pose(), k = cam.dist / v.px * dpr(), side = -dx * k, ahead = dy * k / Math.max(0.3, Math.sin(v.tilt));
@@ -337,7 +339,7 @@ const scene = (() => {
   canvas.addEventListener('pointerdown', e => {
     if (!api.on) return;
     canvas.setPointerCapture(e.pointerId);
-    if (!held.size) { travel = 0; many = false; moving = !!e.button || e.shiftKey || e.ctrlKey; } else many = true;
+    if (!held.size) { travel = 0; many = false; finger = !!page.turns && e.pointerType !== 'mouse'; moving = finger || !!e.button || e.shiftKey || e.ctrlKey; } else many = true;
     held.set(e.pointerId, e);
   });
   let asked = false;
@@ -349,13 +351,15 @@ const scene = (() => {
     travel += Math.hypot(dx, dy); held.set(e.pointerId, e);
     if (held.size === 2) { // two fingers: zoom and move
       const other = [...held.values()].find(f => f.pointerId !== e.pointerId), far = f => Math.max(1, Math.hypot(f.clientX - other.clientX, f.clientY - other.clientY));
-      cam.dist *= far(old) / far(e); slide(dx / 2, dy / 2);
-    } else if (travel < 4) return; else if (moving || many) slide(dx, dy); else { cam.turn = (cam.turn + dx * 0.006) % (2 * Math.PI); cam.tilt = pose().tilt + dy * 0.006; }
+      cam.dist *= far(old) / far(e);
+      if (finger) { const way = f => Math.atan2(f.clientY - other.clientY, f.clientX - other.clientX), by = way(e) - way(old); cam.turn -= Math.atan2(Math.sin(by), Math.cos(by)); cam.tilt = pose().tilt + dy * 0.004; } // pinch, turn, and both fingers up or down to look flatter or steeper
+      else slide(dx / 2, dy / 2);
+    } else if (travel < (finger ? 7 : 4)) return; else if (moving || many) slide(dx, dy); else { cam.turn = (cam.turn + dx * 0.006) % (2 * Math.PI); cam.tilt = pose().tilt + dy * 0.006; }
     limit(); draw();
   });
   for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => {
     if (!api.on || !held.delete(e.pointerId) || held.size) return;
-    if (travel < 4 && type === 'pointerup' && !moving) { const a = aim(e); if (a) tap(a.at, a.block); } else if (moving || many) settle();
+    if (travel < (finger ? 7 : 4) && type === 'pointerup' && (!moving || finger) && !many) { const a = aim(e); if (a) tap(a.at, a.block); } else if (moving || many) settle();
     draw();
   });
   canvas.addEventListener('wheel', e => { if (api.on) zoomAt(Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), e); }, { passive: true });
@@ -380,7 +384,7 @@ const scene = (() => {
       if (G) { view.x = cam.x + G.x0; view.y = cam.y + G.y1; view.s = Math.min(12, Math.max(0.005, canvas.height / (2 * HALF * cam.dist))); }
     },
     look([a, b, c, d]) { // turns to a box in map coordinates
-      const r = rows.find(r => r.block === picked), m = r && middle(r.block), over = m && m[0] >= a && m[0] <= c && m[1] >= b && m[1] <= d;
+      const r = rows.find(r => r.block === lead()), m = r && middle(r.block), over = m && m[0] >= a && m[0] <= c && m[1] >= b && m[1] <= d;
       cam.x = (a + c) / 2 - G.x0; cam.y = (b + d) / 2 - G.y1; const g = groundAt(cam.x, cam.y) ?? r?.t.med ?? land.top;
       cam.z = over ? (Math.min(g, r.h) + r.h) / 2 : g; cam.dist = (Math.max(c - a, d - b) * 1.3 + 250) / (2 * HALF); limit(); draw();
     },
