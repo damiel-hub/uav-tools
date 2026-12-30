@@ -71,12 +71,19 @@ To use the planner without a website, open `index.html` from this folder.
 
 After that it opens without a network. Send the `.fieldpack` from the planner to the phone, and add it with **Add files**, or later with **+**.
 
+## The phone app
+
+- **Here** is about where you stand: the two heights and your coordinates. **Stop location** is at the end of it.
+- **Points** finds things. Tap a point in the list or on the map, tap any other place, or type a name or coordinates in the box. Its card shows the distance, the heights and the coordinates. For the RTK base station, open the line below the card.
+- **Flight** has the numbers for the controller, from where you stand or from the selected place.
+- Only one thing is selected at a time. The **✕** on the map or on the card lets go of it, and the dashed line goes, too. Tapping the same place again does the same.
+
 ## The map on the phone
 
 - **Layers:** the button at the top right switches the orthophoto, the satellite pictures and the terrain on and off, and changes their order. The satellite pictures need a network; the other two come from the package.
 - **Turning:** turn two fingers on the map. The compass needle that then appears at the right brings north back to the top.
-- **Location:** the round button brings the map back to you. Press it again and the map turns with the phone; once more, and north is at the top. The blue beam shows where the phone points. An iPhone asks for permission when you first tap the screen.
-- **Dial:** under **Points**, tap it to change between the direction of the point and north.
+- **Location:** the round button brings the map back to you; what you selected stays. Press it again and the map turns with the phone; once more, and north is at the top. The blue beam shows where the phone points. An iPhone asks for permission when you first tap the screen.
+- **Dial:** on the card of a point, tap it to change between the direction of the point and north.
 - **Panel:** pull it down for more map, up for more numbers.
 
 ## Files it reads

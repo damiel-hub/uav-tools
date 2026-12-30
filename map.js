@@ -68,22 +68,26 @@ function say(errors, busy = '', intro = '') { // busy: what is going on now. int
 
 let heightFrom = 'eh'; // which of the two heights was typed last; the other is worked out from it
 function showConvert(typing) {
-  if (!typing && conv) { $('ctext').value = latLon(conv.at); if (conv.eh !== undefined) { $('eh').value = conv.eh.toFixed(3); heightFrom = 'eh'; } }
+  if (!typing && conv) { if ($('ctext')) $('ctext').value = latLon(conv.at); if (conv.eh !== undefined) { $('eh').value = conv.eh.toFixed(3); heightFrom = 'eh'; } }
   const at = conv?.at, n = at ? geoidAt(...at) : null, z = at ? heightAt(...at) : null, num = id => $(id).value.trim() === '' ? NaN : Number($(id).value);
-  $('cout').innerHTML = !at ? ($('ctext').value.trim() ? '<p class="bad">This does not look like a coordinate. Type latitude and longitude, or E and N.</p>' : '')
+  if ($('cout')) $('cout').innerHTML = !at ? ($('ctext').value.trim() ? '<p class="bad">This does not look like a coordinate. Type latitude and longitude, or E and N.</p>' : '')
     : `${conv.name ? `<h2>${esc(conv.name)}</h2>` : ''}${conv.note ? `<p class="bad">${esc(conv.note)}</p>` : ''}<dl>${copyRow('WGS84', latLon(at))}${copyRow('Degrees', dmsPair(...proj.toLonLat(...at)))}${copyRow(esc(proj.name), metres(at))}${z === null ? '' : `<dt>Ground (DEM)</dt><dd>${n === null ? '' : `EH ${(z + n).toFixed(1)} m, `}OH ${z.toFixed(1)} m</dd>`}</dl>`;
   const v = num(heightFrom), other = heightFrom === 'eh' ? 'oh' : 'eh';
   $(other).value = n === null || Number.isNaN(v) ? '' : (v + (heightFrom === 'eh' ? -n : n)).toFixed(3);
   $('nout').textContent = n === null ? 'Enter a position first: the geoid height depends on where you are.' : `Geoid height here: ${n.toFixed(3)} m (${GEO && inGrid(GEO, ...at) !== null ? GEO.name : 'EGM96'}). OH = EH − geoid height.`;
   const eh = num('eh'), up = num('mast');
-  $('bout').innerHTML = !at || Number.isNaN(eh) ? '<p class="mut">Enter the position and the EH of the mark above.</p>'
+  $('bout').innerHTML = !at || Number.isNaN(eh) ? `<p class="mut">Enter the ${at ? '' : 'position and the '}EH of the mark above.</p>`
     : `<dl>${(([lon, lat]) => copyRow('Latitude', lat.toFixed(9)) + copyRow('Longitude', lon.toFixed(9)))(proj.toLonLat(...at))}${copyRow('Height', (eh + (up || 0)).toFixed(3))}</dl><p class="mut">Height = ${eh.toFixed(3)} + ${(up || 0).toFixed(3)} m (EH).</p>`;
   draw();
 }
-$('ctext').addEventListener('input', () => {
-  let p = parseCoord($('ctext').value);
-  const other = p && readFolded([p]);
-  if (p) { adopt(...p); conv = other ? { at: proj.fromLonLat(...other[0]), note: `Read as ${dmsPair(...other[0], 2)}, the short form some receivers use. As plain degrees it would be ${distText(bearing(proj.fromLonLat(...p), proj.fromLonLat(...other[0])).dist)} away, off your terrain.` } : { at: proj.fromLonLat(...p) }; } else conv = null;
+function typedPlace(text) { // coordinates in any form → {at, note}, or null
+  const p = parseCoord(text), other = p && readFolded([p]);
+  if (!p) return null;
+  adopt(...p);
+  return other ? { at: proj.fromLonLat(...other[0]), note: `Read as ${dmsPair(...other[0], 2)}, the short form some receivers use. As plain degrees it would be ${distText(bearing(proj.fromLonLat(...p), proj.fromLonLat(...other[0])).dist)} away, off your terrain.` } : { at: proj.fromLonLat(...p) };
+}
+$('ctext')?.addEventListener('input', () => {
+  conv = typedPlace($('ctext').value);
   showConvert(true);
   if (conv && inMap(conv.at)) { page.moved(); [view.x, view.y] = conv.at; draw(); }
 });
@@ -246,7 +250,7 @@ $('readout').addEventListener('click', () => { inDegrees = !inDegrees; try { loc
 function tap(at, on) { // on: a block hit in the 3D view
   readout(at);
   const p = points.map(p => ({ p, d: pixels(p.at, at) })).sort((a, b) => a.d - b.d)[0], near = p?.d < 22 ? p.p : null;
-  if ($('p-conv').hidden) return page.tap(at, near, on);
+  if ($('p-conv')?.hidden ?? true) return page.tap(at, near, on);
   conv = near || { at }; showConvert(); // with the Convert tab open, every tap is a position to convert
 }
 
