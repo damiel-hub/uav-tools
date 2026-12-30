@@ -299,7 +299,7 @@ const scene = (() => {
     const mark = (p, ...look) => { const s = see(v, p); if (s) dot(s[0], s[1], ...look); return s; }, onGround = ([x, y], z = 1) => { const p = place([x, y], 0); p[2] = (groundAt(p[0], p[1]) ?? cam.z) + z; return p; };
     ctx.clearRect(0, 0, v.W, v.H);
     const r = rows.find(r => r.block === lead()), home = r?.home && !r.home.error ? r.home : null;
-    if (r) write(place(middle(r.block), r.h), `${r.name}  ${(r.h + r.n).toFixed(1)} m`, 8, 15, true);
+    if (r) write(place(middle(r.block), r.h), `${r.block.name}  ${(r.h + r.n).toFixed(1)} m`, 8, 15, true);
     if (home) {
       const t = r.from || r.block.takeoff, m = r.route.pts[r.route.pts.length - 1], top = place(home.way.at, home.way.z), h = home.way.z + (geoidAt(...home.way.at) ?? 0);
       write(place([(t[0] + m[0]) / 2, (t[1] + m[1]) / 2], home.z + home.climb), `RTH altitude ${home.climb} m`, 7);
@@ -307,7 +307,7 @@ const scene = (() => {
     }
     if (r?.near) { const p = place(r.t.at, r.h); mark(p, 8, null, '#fff', 5); mark(p, 8, null, '#c0151b'); write(p, 'Worst spot', 14); }
     for (const s of takeoffs()) { const p = onGround(s.at), see1 = clearTo(v, p); mark(p, s.list.includes(lead()) ? 7 : 5, see1 ? '#111' : 'rgba(17,17,17,.35)'); if (see1 || s.list.includes(lead())) write(p, takeoffName(s), -18); }
-    for (const b of rows) if (b !== r) write(place(middle(b.block), b.h), b.name, 4);
+    for (const b of rows) if (b !== r) write(place(middle(b.block), b.h), b.block.name, 4);
     for (const p of points) { const at = onGround(p.at), s = see(v, at); if (!s || s[2] > 5000 && page.target?.() !== p || s[0] < 0 || s[0] > v.W || s[1] < 0 || s[1] > v.H || page.target?.() !== p && !clearTo(v, at)) continue; const big = page.target?.() === p; dot(s[0], s[1], big ? 9 : 4.5, p.mark ? '#d81b7a' : '#ffe14d', p.mark ? '#fff' : '#111', big ? 3 : 1.5); if (big || s[2] < 2500) write(at, p.name, big ? 15 : 9, big ? 16 : 12, big); }
     for (const s of page.spots?.() || []) { const p = onGround(s.at); mark(p, ...s.look); if (s.name) write(p, s.name, 13, 13, true); }
     if (conv && !($('p-conv')?.hidden ?? true)) { const p = onGround(conv.at); mark(p, 7, '#fff', '#111'); write(p, conv.name || 'This position', 13); }

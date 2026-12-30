@@ -159,7 +159,8 @@ const drop = name => btn(icon('close'), `data-drop aria-label="Let go of ${esc(n
 function showPlace() { // the page of what is selected
   if (!chosen && !zone) return setCard(false);
   const what = chosen?.p || zone, b = me && (zone ? toEdge(zone, me.at) : bearing(me.at, chosen.at)), name = (chosen || zone).name;
-  put($('cardhead'), `<h2>${bare() ? esc(name) : `${icon('info')}Info`}</h2>${b && bare() && !(zone && contains(zone, me.at)) ? `<span>${esc(`${distText(b.dist)} ${b.text}`)}</span>` : ''}${what && !tuning ? btn(icon('more'), `data-more aria-label="What can be done with ${esc(name)}"`) : ''}${drop(name)}`);
+  if (shaping) put($('cardhead'), `<h2>${icon('edit')}${shaping.old ? 'Edit' : 'New block'}</h2>${btn('Cancel', 'data-cancel')}${btn('Save', `data-save class="main"${shaping.b !== shaping.old && shaping.why ? ' disabled' : ''}`)}`);
+  else put($('cardhead'), `<h2>${bare() ? esc(name) : `${icon('info')}Info`}</h2>${b && bare() && !(zone && contains(zone, me.at)) ? `<span>${esc(`${distText(b.dist)} ${b.text}`)}</span>` : ''}${what ? btn(icon('edit'), `data-pen aria-label="Edit ${esc(name)}"`) + btn(icon('more'), `data-more aria-label="What can be done with ${esc(name)}"`) : ''}${drop(name)}`);
   if (zone) return put($('place'), zonePage());
   const { at, eh, p, rough, note } = chosen, inside = blocks.filter(b => contains(b, at)), own = p && noteOf(p);
   put($('place'), `<h2>${esc(name)}</h2>${note ? `<p class="bad">${esc(note)}</p>` : ''}${own ? `<p>${esc(own)}</p>` : ''}
@@ -193,12 +194,17 @@ function showList() {
 }
 function showCalc() { // conv is what was typed here; it has nothing to do with what is selected on the map
   const at = conv?.at, dem = at ? demEh(at) : null, n = at ? geoidAt(...at) : null, eh = $('eh').value.trim() === '' ? null : Number($('eh').value), gap = eh === null || dem === null ? 0 : Math.abs(eh - dem), lost = !at && $('cq').value.trim() && $('hits').hidden;
-  $('savecalc').hidden = !at;
+  $('savecalc').hidden = !at; $('usechosen').hidden = !elsewhere(); if (chosen) $('usechosen').textContent = `Use ${chosen.name}`;
   put($('cres'), at ? `${conv.note ? `<p class="bad">${esc(conv.note)}</p>` : ''}${gap > 15 ? `<p class="bad">${gap.toFixed(0)} m away from the DEM. ${Math.abs(gap - Math.abs(n)) < 6 ? 'EH and OH may be mixed up.' : 'Check the numbers.'}</p>` : ''}${coords(at, !conv.rough)}${dem === null ? '' : `<p class="mut">DEM here: EH ${dem.toFixed(1)} m, OH ${heightAt(...at).toFixed(1)} m</p>`}` : lost ? '<p class="bad">No point has this name. For a place, type latitude and longitude, or E and N.</p>' : '');
 }
+let ownHeight = false;             // a height was typed for the place in Convert
+const elsewhere = () => !!chosen && !(conv && span(conv.at, chosen.at) < 0.01); // something else is selected on the map
+function bringPlace() { // the selected place comes along to Convert, unless something was typed there
+  if (elsewhere() && !ownHeight && (conv ? conv.tapped : !$('cq').value.trim())) setConv({ ...chosen, tapped: true });
+}
 function setConv(what, typing) { // a height that was typed for another place must not stay
-  if (!typing) { $('cq').value = !what ? '' : what.rough ? latLon(what.at, 7) : what.name; $('hits').hidden = true; $('eh').value = $('oh').value = ''; }
-  conv = what; showConvert(what?.eh === undefined);
+  if (!typing) { $('cq').value = !what ? '' : what.p ? what.name : latLon(what.at, what.rough ? 7 : 9); $('hits').hidden = true; $('eh').value = $('oh').value = ''; }
+  conv = what; ownHeight = false; showConvert(what?.eh === undefined);
   if (what && !what.tapped && inMap(what.at)) { page.moved(); [view.x, view.y] = what.at; } // the map stays still under a finger
   show(); draw();
 }
@@ -219,7 +225,7 @@ function showChip() { // on the map, so it is there with every tab, and with the
   const inside = me ? blocks.filter(b => contains(b, me.at)) : [], next = me && !inside.length && blocks.map(b => ({ b, ...toEdge(b, me.at) })).sort((a, b) => a.dist - b.dist)[0], shown = chosen && (!card || !upright.matches && bare()), d = me && shown && bearing(me.at, chosen.at); // the page of the place has its name on top already
   const mine = me ? `${inside.length ? `In ${esc(inside.map(b => b.name).join(', '))} ` : next ? `${esc(`${next.b.name} is ${distText(next.dist)} ${next.text}`)} ` : ''}<span class="acc ${me.acc > 30 ? 'no' : me.acc > 12 ? 'warn' : 'ok'}">±${me.acc.toFixed(0)}&nbsp;m</span>` : watchId === null ? '' : 'Finding your location…';
   put($('chip'), `${shown ? `<div class="sel"><button type="button" data-open><span>${esc(chosen.name)}${d ? ':' : ''}</span>${d ? `<span>${esc(`${distText(d.dist)} ${d.text}`)}</span>` : ''}</button>${drop(chosen.name)}</div>` : ''}${mine && `<div>${mine}</div>`}`);
-  $('chip').hidden = !shown && !mine; headroom = $('chip').hidden ? 34 : shown ? 92 : 50;
+  $('chip').hidden = !shown && !mine; headroom = shaping ? 74 : $('chip').hidden ? 34 : shown ? 92 : 50;
 }
 
 // ---------- marks: places that were saved here. Planned points can get a name and a note, too ----------
@@ -325,9 +331,10 @@ function endMove(save) {
 const ACTS = { edit: ['edit', 'Edit', p => openForm({ p })], move: ['move', 'Move', startMove], back: ['back', 'Back to its place', goHome], share: ['share', 'Share', p => sharePoint(p)], delete: ['trash', 'Delete', remove] };
 const actsOf = p => p.polys ? ZACTS : ACTS;
 let menuFor = null;
-function openMenu(p, x, y) { // everything that can be done with a point: by holding it, or with the three dots on its card
+function openMenu(p, x, y, pen) { // pen: the pencil is right beside it, so it needs no Edit
+  // everything that can be done with a point: by holding it, or with the three dots on its card
   menuFor = p; const m = $('menu'), all = actsOf(p);
-  m.innerHTML = `<strong>${esc(p.name)}</strong>${Object.entries(all).filter(([k]) => k === 'back' ? p.home : k !== 'shape' || canPlan()).map(([k, [i, text]]) => btn(`${icon(i)}${text}`, `role="menuitem" data-do="${k}"`)).join('')}`;
+  m.innerHTML = `<strong>${esc(p.name)}</strong>${Object.entries(all).filter(([k]) => k === 'edit' ? !pen : k === 'back' ? p.home : k !== 'shape' || canPlan()).map(([k, [i, text]]) => btn(`${icon(i)}${text}`, `role="menuitem" data-do="${k}"`)).join('')}`;
   m.hidden = false; m.style.left = `${Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, x - m.offsetWidth / 2))}px`; m.style.top = `${Math.max(8, y + 14 + m.offsetHeight > innerHeight - 8 ? y - 14 - m.offsetHeight : y + 14)}px`;
 }
 function shutMenu() { menuFor = null; $('menu').hidden = true; }
@@ -355,12 +362,12 @@ function shareMarks() { // a table that UAV Planner, UAV Field, QGIS and Excel c
 let card = false, listTop = 0;     // card: the page of the selected place lies over the tabs. listTop: how far the list was scrolled
 function setCard(on) {
   if (on === card) return;
-  if (!on && tuning) { endTune(false); news('The changed settings were not saved.'); }
+  if (!on) dropEdit();
   if (on) listTop = $('scroll').scrollTop;
   card = on; document.body.classList.toggle('paged', on); $('cardhead').hidden = $('p-place').hidden = !on; $('tabs').hidden = $('adder').hidden = on;
   $('scroll').scrollTop = on ? 0 : listTop;
 }
-page.tab = () => setCard(false);
+page.tab = name => { setCard(false); if (name === 'calc') bringPlace(); };
 
 let sortedFrom = null;
 const bare = () => upright.matches ? !sheet.now : document.body.classList.contains('full'); // the panel is put away
@@ -368,12 +375,12 @@ function show() {
   $('gps').setAttribute('aria-pressed', follow);
   if (me && (!sortedFrom || bearing(me.at, sortedFrom).dist > 30)) { sortedFrom = me.at; points = [...points].sort((a, b) => bearing(me.at, a.at).dist - bearing(me.at, b.at).dist); } // only after walking 30 m, or the list would jump under a finger
   $('solid').hidden = !canPlan();
-  showHere(); showFlight(); $('kmz').hidden = !flightNow || !canPlan(); $('kmz').textContent = `Save ${flightNow?.b.drone === 'p4' ? 'KML' : 'KMZ'} for the controller`; showFuel(); if (scene.on) freshRows(); showList(); showBlocks(); showPlace(); showTune(); showCalc(); showChip(); showData();
+  showHere(); showFlight(); $('kmz').hidden = !flightNow || !canPlan(); $('kmz').textContent = `Save ${flightNow?.b.drone === 'p4' ? 'KML' : 'KMZ'} for the controller`; showFuel(); if (scene.on) freshRows(); showList(); showBlocks(); showPlace(); showTune(); showShape(); showCalc(); showChip(); showData();
   if (chosen && bare() && !moving) readout(chosen.at); else $('readout').hidden = true; // the panel says the same
 }
 const asPlace = p => ({ at: p.at, name: p.name, eh: p.eh, p });
 function choose(what) { // the only way to select something, or to let go of it with null
-  if (moving) endMove(false); if (shaping) endShape(false); if (tuning) { endTune(false); news('The changed settings were not saved.'); }
+  if (moving) endMove(false); dropEdit();
   const tool = !card && !$('p-fly').hidden; // this one works with the place itself; everywhere else it gets its page
   chosen = what; zone = null; startAt = what && tool && !$('p-fly').hidden ? 'place' : 'me'; // in the Flight tab a tap is the takeoff place
   if (card) $('scroll').scrollTop = 0; setCard(!!what && !tool);
@@ -392,7 +399,7 @@ function goTo(what) { // from the list: the map shows it together with me
 page.tap = (at, near, on) => { // on: the block that was hit in 3D
   if (held1) return show(); // the finger was held: that opened the menu
   if (moving) { if (scene.on) scene.look(grow([...at, ...at], 60), true); else { page.moved(); [view.x, view.y] = at; } show(); return draw(); }
-  if (shaping) { shaping.sel = null; judge(); show(); return draw(); }
+  if (shaping) { shaping.sel = null; show(); return draw(); }
   if (!card && !$('p-calc').hidden) { // with Convert open, a tap is a position to convert; the same one again empties the box
     const same = conv && (near ? near === conv.p : pixels(conv.at, at) < 22);
     setConv(same ? null : { ...(near ? asPlace(near) : { at, name: 'Tapped place', rough: true }), tapped: true });
@@ -432,7 +439,7 @@ page.paint = u => {
   drawBase();
   drawBlocks([...inside, ...[picked, zone, shaping?.b].filter(Boolean)]); paintZone(u);
   paintFlight(u);
-  if (me && chosen && !flightShown()) dashed(me.at, chosen.at);
+  if (me && chosen && (card || $('p-fly').hidden)) dashed(me.at, chosen.at); // not in Flight: there the place is for the drone, not to walk to
   if (conv && !card && !$('p-calc').hidden) { spot(conv.at, 7, '#fff', '#111'); const [x, y] = scr(conv.at); label(conv.name, x, y - 13 * u); }
   drawPoints(chosen?.p);
   if (chosen && !chosen.p) { spot(chosen.at, 7, '#fff', '#111'); const [x, y] = scr(chosen.at); label(chosen.name, x, y - 13 * u); }
@@ -551,7 +558,7 @@ addEventListener('resize', () => { if (upright.matches) snap(sheet.now); else $(
 
 const keep = () => store.set('field:extra', { crs: crsKey(proj), blocks: blocks.filter(b => b.file && b !== shaping?.b).map(b => [b.name, b.polys, b.file, { note: b.note, ...Object.fromEntries(PLANNED.map(k => [k, b[k]])) }]), points: points.filter(p => p.file) }).catch(() => problems.push('This phone has no room to keep the files, so add them again next time'));
 function usePack(head) {
-  if (shaping) endShape(false); if (tuning) endTune(false); flat();
+  dropEdit(); flat();
   clear = (head.clear ?? 30) + (head.margin ?? 0); opts = readOpts(head.options); packed = true; shadeOf = '';
   const extra = [blocks.filter(b => b.file), points.filter(p => p.file || p.mark)];
   blocks = [...packBlocks(head.blocks), ...extra[0]]; points = [...planned([...takeoffs().map(s => ({ name: takeoffName(s), at: s.at, start: true })), ...head.points]), ...extra[1]]; // the planned takeoff points are places to find, too
@@ -591,7 +598,7 @@ async function take(list) {
   showLayers(); say(problems, '', remarks.map(esc).join('<br>')); show(); if (!added || !me || !inMap(me.at) || !toMe()) fit(r.blocks.length ? r.blocks : null);
 }
 async function wipe() { // the marks stay: they were made here, and each has its own Delete
-  if (moving) endMove(false); if (shaping) endShape(false); flat(); await bringBack();
+  if (moving) endMove(false); dropEdit(); flat(); await bringBack();
   opts = null; zone = null; G = null; GEO = null; photos = null; blocks = []; points = points.filter(p => p.mark); picked = chosen = null; setConv(null); startAt = 'me'; packed = false; problems = []; anchor = null; shadeOf = '';
   await store.set('field:pack', undefined); await store.set('field:extra', undefined);
   say([]); show(); draw();
@@ -613,19 +620,20 @@ $('q').addEventListener('keydown', e => { if (e.key !== 'Enter') return; const a
 $('place').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if ('dial' in b.dataset) { dialNorth = !dialNorth; try { localStorage.setItem('uav-dial', dialNorth ? 'north' : ''); } catch { /* private window */ } return show(); }
-  if (b.dataset.zone) { if (b.dataset.zone === 'fly') flyBlock(zone); else if (b.dataset.zone === 'shape') startShape(zone); else { const box = grow(zone.box, 60); toSolid(box); } return; }
+  if (b.dataset.zone) { if (b.dataset.zone === 'fly') flyBlock(zone); else { const box = grow(zone.box, 60); toSolid(box); } return; }
   if ('off' in b.dataset) startAt = 'place'; else if (b.dataset.fly) picked = blocks[b.dataset.fly]; else return;
   openTab('fly'); show(); draw();
 });
 $('chip').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if ('drop' in b.dataset) return choose(null); setCard(true); document.body.classList.remove('full'); if (upright.matches && !sheet.now) snap(0.58); show(); });
 $('startat').addEventListener('click', e => { const b = e.target.closest('[data-from]'); if (b) { startAt = b.dataset.from; show(); } }); // the height follows: the phone's own where I stand, the DEM elsewhere
-$('cardhead').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) { if (upright.matches && !sheet.now) snap(0.58); } else if ('drop' in b.dataset) choose(null); else if (chosen?.p || zone) { const r = b.getBoundingClientRect(); openMenu(chosen?.p || zone, r.right, r.bottom - 10); } });
+$('cardhead').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) { if (upright.matches && !sheet.now) snap(0.58); } else if ('drop' in b.dataset) choose(null); else if ('save' in b.dataset) endEdit(true); else if ('cancel' in b.dataset) endEdit(false); else if ('pen' in b.dataset) { if (chosen?.p) openForm({ p: chosen.p }); else if (zone) editBlock(zone); } else if (chosen?.p || zone) { const r = b.getBoundingClientRect(); openMenu(chosen?.p || zone, r.right, r.bottom - 10, true); } });
 $('which').addEventListener('click', e => { const b = e.target.closest('[data-which]'); if (b) { onlyMarks = b.dataset.which === 'marks'; showList(); } });
 $('shareall').addEventListener('click', shareMarks);
 $('cq').addEventListener('focus', () => { untold = !conv; if (upright.matches) snap(0.88); }); $('cq').addEventListener('input', typeCalc);
 $('cq').addEventListener('keydown', e => { if (e.key !== 'Enter') return; const all = $('hits').hidden ? [] : $('hits').children; if (!conv && all.length === 1) all[0].click(); else $('cq').blur(); });
 $('hits').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) setConv(asPlace(offered[b.dataset.i])); });
-for (const id of ['eh', 'oh']) $(id).addEventListener('input', showCalc);
+for (const id of ['eh', 'oh']) $(id).addEventListener('input', () => { ownHeight = $(id).value.trim() !== ''; showCalc(); });
+$('usechosen').addEventListener('click', () => { if (chosen) setConv({ ...chosen, tapped: true }); });
 $('savecalc').addEventListener('click', saveCalc);
 $('gps').addEventListener('click', () => { // the selected place stays: this only moves the map
   const again = follow && me; wanted = true;
@@ -689,7 +697,7 @@ swipeList($('plist'), p => goTo(p === typed ? typed : asPlace(p))); swipeList($(
 
 // holding a point or a block on the map
 const pointNear = at => { const p = points.map(p => ({ p, d: pixels(p.at, at) })).sort((a, b) => a.d - b.d)[0]; return p?.d < 24 ? p.p : null; };
-const thingAt = at => at && !tuning && (pointNear(at) || [zone, picked, ...blocks].find(b => b && contains(b, at)) || null), under = e => page.solid ? page.solid.aim(e)?.at : world(e);
+const thingAt = at => at && !shaping && (pointNear(at) || [zone, picked, ...blocks].find(b => b && contains(b, at)) || null), under = e => page.solid ? page.solid.aim(e)?.at : world(e);
 let holdAt = null;
 canvas.addEventListener('pointerdown', e => { shutMenu(); held1 = false; if (moving || shaping || e.button || !e.isPrimary) return endHold(); holdAt = [e.clientX, e.clientY]; const at = under(e); startHold(() => thingAt(at), e.clientX, e.clientY); });
 canvas.addEventListener('pointermove', e => { if (holdAt && Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 9) endHold(); });

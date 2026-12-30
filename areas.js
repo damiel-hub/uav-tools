@@ -64,48 +64,91 @@ function openBlock(b, look = true) {
   if (look) { if (upright.matches && sheet.now > 0.58) { snap(0.58); setTimeout(() => fit([b]), 280); } else fit([b]); }
   if (canPlan() && !known(b)) setTimeout(() => { try { flightOf(b); } catch { /* the page says why */ } if (zone === b) { show(); draw(); } }, 60); // the page first, its lines a moment later
 }
+function blockFacts(b, r, n) { // what is known about a block, as a list like that of a point
+  const high = b.h === undefined ? '' : [['EH', b.h + n], ['OH', b.h]].map(([k, v]) => `<dt>Flight height ${k}</dt><dd class="copy">${v.toFixed(1)} m${btn(icon('copy'), `data-copy="${v.toFixed(1)}" title="Copy" aria-label="Copy flight height ${k}"`)}</dd>`).join(''), row = ([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`;
+  return `<dl class="facts">${high}${[['Area', areaText(b.ha)], ...(b.gsd ? [['Ortho GSD', `${b.gsd.toFixed(2)} cm`]] : []), ...(r ? [['Safe distance', `${optsOf(b).clear} m`], ['Side, front overlap', `${r.side}%, ${r.front}%`], ['Speed', `${r.speed} m/s`], ['Line direction', `${Math.round(r.route.dir)}°`], ['Photos', String(r.route.photos)], ['In the air', `${r.trip.open ? '≥ ' : ''}${r.trip.minutes.toFixed(1)} min`], ['Battery', `${powerOf(r)}%`]] : [])].map(row).join('')}</dl>${r?.trip.open ? '<p class="mut">Time and battery without the way there and back. Flight counts them from your takeoff point.</p>' : ''}`;
+}
 function zonePage() {
   const b = zone, f = known(b), r = f?.r, n = geoidAt(...middle(b)) ?? 0, inside = me && contains(b, me.at), d = me && !inside && toEdge(b, me.at), coarse = r && r.h > r.hi + 0.05, bad = f?.why ? [f.why] : r ? faults(r) : b.ok === false ? ['the planner found problems'] : [];
+  if (shaping) return `<h2>Result</h2>${coarse ? `<p class="mut">Photos of the lowest ground: ${r.gsdLow.toFixed(1)} cm, coarser than the ${opts.gsd} cm wanted.</p>` : ''}<dl class="facts">${[...(b.h === undefined ? [] : [['Flight height OH', `${b.h.toFixed(1)} m`]]), ...(b.gsd ? [['Ortho GSD', `${b.gsd.toFixed(2)} cm`]] : []), ...(r ? [['Photos', r.route.photos], ['In the air', `${r.trip.open ? '≥ ' : ''}${r.trip.minutes.toFixed(1)} min`]] : [])].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`; // the rest stands in the boxes above, and on the map
   return `<h2>${esc(b.name)}</h2>${b.note ? `<p>${esc(b.note)}</p>` : ''}
     ${inside ? '<p><strong>You are in this block.</strong></p>' : d ? `<div id="way"><div class="big">${distText(d.dist)}</div><div><strong>${d.text}</strong> ${d.deg.toFixed(0)}°</div></div>` : ''}
     ${bad.length ? `<p class="bad">Not ready: ${esc(bad.join(', and '))}.</p>` : ''}
     ${coarse ? `<p class="mut">Photos of the lowest ground: ${r.gsdLow.toFixed(1)} cm, coarser than the ${opts.gsd} cm wanted.</p>` : ''}
-    <div class="tiles">${b.h === undefined ? '' : figure((b.h + n).toFixed(1), 'm', 'Flight height, EH') + figure(b.h.toFixed(1), 'm', 'Flight height, OH')}${figure(areaText(b.ha).split(' ')[0], areaText(b.ha).split(' ')[1], 'Area')}${b.gsd ? figure(b.gsd.toFixed(1), 'cm', 'Ortho GSD') : ''}${r ? figure(powerOf(r), '%', `Battery, ${r.trip.open ? 'without the way there' : `${r.trip.minutes.toFixed(0)} min`}`) + figure(r.route.photos, '', 'Photos') : ''}</div>
-    ${tuning ? '' : `<div class="row">${b.h === undefined ? '' : btn('Fly this block', 'data-zone="fly" class="main"')}${canPlan() ? btn('Edit outline', 'data-zone="shape"') + (scene.on ? '' : btn('3D view', 'data-zone="solid"')) : ''}</div>`}`;
+    ${blockFacts(b, r, n)}
+    ${`<div class="row">${b.h === undefined ? '' : btn('Fly this block', 'data-zone="fly" class="main"')}${canPlan() && !scene.on ? btn('3D view', 'data-zone="solid"') : ''}</div>`}`;
 }
-const ZACTS = { edit: ['edit', 'Edit name, note', b => openForm({ p: b })], shape: ['shape', 'Edit outline', b => startShape(b)], share: ['share', 'Share as KML', b => shareZone(b)], delete: ['trash', 'Delete', b => remove(b)] };
+const ZACTS = { edit: ['edit', 'Edit', b => editBlock(b)], share: ['share', 'Share as KML', b => shareZone(b)], delete: ['trash', 'Delete', b => remove(b)] };
 function flyBlock(b) { picked = b; zone = null; openTab('fly'); show(); fit([b]); }
 
 // ---------- height, overlap, speed ----------
 
 const DIALS = { clear: ['Safe distance', 'from ground and walls, m', 5, () => zone.clear ?? opts.clear, () => [0, 100]], height: ['Flight height', 'EH, m', 1, r => (r.h + r.n).toFixed(1), () => [-400, 9000]], side: ['Side overlap', '%', 5, r => r.side, () => [1, 95]], front: ['Front overlap', '%', 5, r => r.front, () => [1, 95]], speed: ['Speed', 'm/s', 0.5, r => r.speed, () => [1, DRONES[opts.drone].most]], dir: ['Line direction', '°', 5, r => Math.round(r.route.dir), () => [0, 179]] };
-let tuning = null;                 // {old: the block as it was, b: as it is shown now, want: what was changed}
+let shaping = null;                // the block that is being changed: {old: as it was, or null for a new one, b: as it is now, r: its flight, why: what is wrong, broken: the outline cannot be used, want: numbers that wait to be worked out, sel: the corner that was touched last, hand: the corner under the finger}
 $('dials').innerHTML = Object.entries(DIALS).map(([k, [name, unit]]) => `<div class="turn"><label for="dial-${k}">${name} <small>${unit}</small></label>${btn(icon('minus'), `data-turn="${k}" data-by="-1" aria-label="Less: ${name}"`)}<input id="dial-${k}" data-dialkey="${k}" type="number" inputmode="decimal" step="any">${btn(icon('plus'), `data-turn="${k}" data-by="1" aria-label="More: ${name}"`)}</div>`).join('');
+const freeBlock = () => { let i = 1; while (blocks.some(b => b.name === `Block ${i}`)) i++; return `Block ${i}`; };
+function editBlock(old) { // name, outline and settings together. Without a block: a new one, a square in the middle of the map
+  if (!canPlan()) return old ? openForm({ p: old }) : news('This needs a field package with terrain.');
+  hush(); if (moving) endMove(false);
+  let b = old;
+  if (!old) { flat(); const s = Math.max(60, Math.min(canvas.width, canvas.height) / view.s * 0.22), [x, y] = [view.x, view.y]; try { b = { ...makeBlock(freeBlock(), [[[[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s]]]], proj), file: 'drawn here' }; } catch (e) { return say([e.message]); } blocks = [...blocks, b]; }
+  if (zone !== b) { choose(null); zone = b; setCard(true); }
+  page.moved(); if (view.r) turnTo(0);
+  shaping = { old, b, r: null, why: '', broken: '', want: {}, sel: null, hand: null, timer: 0 };
+  $('bname').value = b.name; $('bnote').value = b.note || ''; document.body.classList.add('editing'); $('shapebar').hidden = false; $('scroll').scrollTop = 0;
+  if (upright.matches && sheet.now !== 0.58) snap(0.58);
+  judge(20); show(); if (!scene.on) setTimeout(() => { if (shaping) fitBox(grow(shaping.b.box, 20)); }, 280);
+}
 function showTune() {
-  const f = zone && known(zone); $('tune').hidden = !zone || !canPlan() || !f; if ($('tune').hidden) return;
-  for (const [k, d] of Object.entries(DIALS)) { const box = $(`dial-${k}`), v = tuning && tuning.want[k] !== undefined ? tuning.want[k] : f.r ? d[3](f.r) : zone[k] ?? ''; if (box !== document.activeElement) box.value = v; }
-  $('tunestop').hidden = $('tunesave').hidden = !tuning; $('tunesave').disabled = !!f.why; $('tunestate').hidden = !f.why; $('tunestate').textContent = f.why || '';
+  const s = shaping; $('tune').hidden = !s; if (!s) return;
+  for (const [k, d] of Object.entries(DIALS)) { const box = $(`dial-${k}`), v = s.want[k] !== undefined ? s.want[k] : s.r ? d[3](s.r) : known(s.b)?.r ? d[3](known(s.b).r) : s.b[k] ?? box.value; if (box !== document.activeElement) box.value = v; }
+}
+const cleanName = t => t.replace(/[,;\s"]+/g, ' ').trim();
+const renamed = () => cleanName($('bname').value) !== shaping.b.name || $('bnote').value.trim() !== (shaping.b.note || '');
+function dropEdit() { // left without Save
+  if (!shaping) return;
+  const lost = !shaping.old || shaping.b !== shaping.old || renamed(); endEdit(false); if (lost) news('The changes were not saved.');
 }
 function tune(want) { // shown at once, on the map and in 3D; kept with Save
-  tuning ||= { old: zone, b: zone, want: {} }; Object.assign(tuning.want, want);
-  if ('clear' in want) tuning.want.kept = tuning.want.told = undefined; // it decides what is suggested, so a height that was not set by hand follows it
-  tuning.timer ||= setTimeout(tuneNow, 130); showTune(); // also while the finger still moves
+  Object.assign(shaping.want, want);
+  if ('clear' in want) shaping.want.kept = shaping.want.told = undefined; // it decides what is suggested, so a height that was not set by hand follows it
+  if (!shaping.timer) judge(130); // not put off while the finger still moves
+  showTune();
 }
-function tuneNow() {
-  clearTimeout(tuning.timer); tuning.timer = 0;
-  const b = { ...tuning.old, ...tuning.want }, last = tuning.b;
-  try { settle(b); } catch { /* the page says why */ }
-  tuning.b = b; swapBlock(last, b); show(); draw();
-}
-function endTune(save) {
-  if (tuning.timer) tuneNow();
-  const { old, b } = tuning; if (save && known(b)?.why) return;
-  tuning = null;
-  if (save) {
-    const shape = zones[b.id]?.shape; keepZone(b, { shape: shapeOf(b) });
-    undo = () => { swapBlock(b, old); keepZone(old, { shape }); }; undoable(`${b.name} saved.`);
-  } else swapBlock(b, old);
+function judge(wait) { clearTimeout(shaping.timer); shaping.timer = setTimeout(judgeNow, wait); }
+function judgeNow() { // how the block would fly as it is now
+  const s = shaping; if (!s) return;
+  clearTimeout(s.timer); s.timer = 0; if (s.hand) return;
+  if (Object.keys(s.want).length) { const b = { ...s.b, ...s.want }; s.want = {}; swapBlock(s.b, b); s.b = b; }
+  s.r = null; s.why = s.broken;
+  if (!s.why) try { if (s.b.polys.flat().some(crosses)) throw new Error('The outline crosses itself'); s.r = flightOf(s.b); if (s.b !== s.old) settle(s.b); } catch (e) { s.why = e.message; }
+  if (scene.on) refreshRows();
   show(); draw();
+}
+function showShape() { // the line on the map: how it stands, and the corner that can be taken out
+  const s = shaping; $('shapebar').hidden = !s; if (!s) return;
+  const bad = s.why ? [s.why] : s.r ? faults(s.r) : []; $('shapestate').className = bad.length ? 'bad' : s.r ? '' : 'mut';
+  $('shapestate').textContent = bad.length ? `${bad.join(', and ')}.`.replace(/^./, c => c.toUpperCase()) : s.r ? `${areaText(s.b.ha)}, EH ${(s.r.h + s.r.n).toFixed(0)} m, battery ${powerOf(s.r)}%` : 'Working it out…';
+  $('shapedrop').hidden = s.sel === null || s.b.polys.flat()[s.sel.r].length <= 4;
+}
+function endEdit(save) { // false when it cannot be saved
+  if (save && (shaping.timer || !shaping.r)) judgeNow();
+  const { old, b, r, why, timer } = shaping, name = cleanName($('bname').value), note = $('bnote').value.trim(), changed = b !== old;
+  if (save && !name) { $('bname').focus(); return false; }
+  if (save && changed && (why || !r)) return false;
+  const named = renamed(); clearTimeout(timer); shaping = null; document.body.classList.remove('editing'); $('shapebar').hidden = true; document.activeElement?.blur();
+  let now = old;
+  if (!save) { if (old) { if (changed) swapBlock(b, old); } else { blocks = blocks.filter(x => x !== b); if (picked === b) picked = null; zone = null; } }
+  else if (changed || named) {
+    now = { ...b, name, note }; swapBlock(b, now); if (changed) settle(now); // a new object, so Undo can bring the old one back
+    const shape = zones[b.id]?.shape; keepZone(now, { name, note, ...(changed ? { shape: shapeOf(now) } : {}) }); nameStarts();
+    undo = () => { if (old) { swapBlock(now, old); keepZone(old, { name: old.name, note: old.note, shape }); } else { blocks = blocks.filter(x => x !== now); if (zone === now) choose(null); if (picked === now) picked = null; keep(); } nameStarts(); };
+    undoable(`${name} saved.${changed ? ` Flight height ${(now.h + r.n).toFixed(1)} m EH.` : ''}`);
+  }
+  if (!now) setCard(false);
+  if (scene.on) refreshRows();
+  show(); draw(); if (now && !known(now)) try { flightOf(now); show(); draw(); } catch { /* the page says why */ }
+  return true;
 }
 $('dials').addEventListener('click', e => {
   const t = e.target.closest('[data-turn]'); if (!t) return;
@@ -127,36 +170,11 @@ for (const type of ['pointerup', 'pointercancel']) $('dials').addEventListener(t
 $('dials').addEventListener('change', e => { const k = e.target.dataset.dialkey, v = Number(e.target.value); if (!k) return; const [lo, hi] = DIALS[k][4](); if (e.target.value.trim() === '' || !(v >= lo && v <= hi)) return showTune(); tune({ [k]: v }); });
 $('dials').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
 $('tuneauto').addEventListener('click', () => tune({ clear: undefined, height: undefined, kept: undefined, told: undefined, side: opts.side, front: undefined, speed: undefined, dir: undefined }));
-$('tunesave').addEventListener('click', () => endTune(true)); $('tunestop').addEventListener('click', () => endTune(false));
+for (const id of ['bname', 'bnote']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $(id).blur(); });
 
 // ---------- changing an outline ----------
 
-let shaping = null;                // {old: the block as it was, b: as it is now, r: its flight, why: what is wrong, sel: the corner that was touched last, hand: the corner under the finger}
-const freeBlock = () => { let i = 1; while (blocks.some(b => b.name === `Block ${i}`)) i++; return `Block ${i}`; };
 const reshaped = (b, polys) => Object.assign({ ...b }, makeBlock(b.name, polys, proj), { t: undefined, kept: undefined, told: undefined, h: undefined }); // the height follows the new outline, unless it was set by hand
-function startShape(old) { // without a block: a new one, a square in the middle of the map
-  if (!canPlan()) return news('This needs a field package with terrain.');
-  flat(); if (moving) endMove(false);
-  let b = old;
-  if (!old) { const s = Math.max(60, Math.min(canvas.width, canvas.height) / view.s * 0.28), [x, y] = [view.x, view.y]; try { b = { ...makeBlock(freeBlock(), [[[[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s]]]], proj), file: 'drawn here' }; } catch (e) { return say([e.message]); } }
-  choose(null); if (headUp) setHeadUp(false); if (view.r) turnTo(0);
-  shaping = { old, b, r: null, why: '', sel: null, hand: null, sheet: sheet.now };
-  if (!old) blocks = [...blocks, b];
-  document.body.classList.add('moving'); $('shapebar').hidden = false; $('shapename').textContent = old ? old.name : `New block: ${b.name}`;
-  if (upright.matches) snap(0);
-  judge(); show(); setTimeout(() => { if (shaping) fitBox(grow(b.box, 20)); }, 260);
-}
-function judge() { // how the block would fly as it is drawn now
-  const s = shaping, b = s.b; s.r = null; clearTimeout(s.timer); $('shapestate').className = 'mut'; if (!s.why) $('shapestate').textContent = 'Working it out…';
-  s.timer = setTimeout(() => {
-    if (shaping !== s) return;
-    if (!s.why) try { if (b.polys.flat().some(crosses)) throw new Error('The outline crosses itself'); s.r = flightOf(b); } catch (e) { s.why = e.message; }
-    const bad = s.why ? [s.why] : faults(s.r); $('shapestate').className = bad.length ? 'bad' : ''; $('shapesave').disabled = !!s.why;
-    $('shapestate').textContent = bad.length ? `${bad.join(', and ')}.`.replace(/^./, c => c.toUpperCase()) : `${areaText(b.ha)}, EH ${(s.r.h + s.r.n).toFixed(0)} m, battery ${powerOf(s.r)}%`;
-    draw();
-  }, 40);
-  $('shapedrop').hidden = s.sel === null || s.b.polys.flat()[s.sel.r].length <= 4;
-}
 const corners = b => b.polys.flat().flatMap((ring, r) => ring.slice(1).flatMap((q, i) => [{ r, i, at: ring[i] }, { r, i: i + 1, add: true, at: [(ring[i][0] + q[0]) / 2, (ring[i][1] + q[1]) / 2] }]));
 page.grab = at => { // a corner under the finger, or the small dot on an edge, which becomes a corner
   if (!shaping) return false;
@@ -169,37 +187,23 @@ page.grab = at => { // a corner under the finger, or the small dot on an edge, w
 page.drag = at => {
   const h = shaping?.hand; if (!h) return;
   const p = [at[0] + h.off[0], at[1] + h.off[1]]; h.ring[h.i] = p; if (!h.i) h.ring[h.ring.length - 1] = p; // the first and last corner are the same one
-  const live = { ...h.before, polys: h.polys }; blocks = blocks.map(b => b === shaping.b ? live : b); if (picked === shaping.b) picked = live; shaping.b = live; shaping.r = null; draw();
+  const live = { ...h.before, polys: h.polys }; blocks = blocks.map(b => b === shaping.b ? live : b); if (picked === shaping.b) picked = live; zone = shaping.b = live; shaping.r = null; draw();
 };
 page.drop = changed => {
   const h = shaping?.hand; if (!h) return;
   shaping.hand = null; shaping.sel = h.add && !changed ? null : { r: h.r, i: h.i };
-  if (changed) outlineNow(h.polys); else { if (shaping.b !== h.before) { swapBlock(shaping.b, h.before); shaping.b = h.before; } judge(); }
+  if (changed) outlineNow(h.polys); else { if (shaping.b !== h.before) { swapBlock(shaping.b, h.before); shaping.b = h.before; } judge(10); showShape(); }
   draw();
 };
 function outlineNow(polys) {
-  let b; shaping.why = '';
-  try { b = reshaped(shaping.b, polys); } catch (e) { b = { ...shaping.b, polys }; shaping.why = e.message; }
-  swapBlock(shaping.b, b); shaping.b = b; judge();
+  let b; shaping.broken = '';
+  try { b = reshaped(shaping.b, polys); } catch (e) { b = { ...shaping.b, polys }; shaping.broken = e.message; }
+  shaping.r = null; swapBlock(shaping.b, b); shaping.b = b; judge(40); showShape();
 }
 function dropCorner() {
   const { sel, b } = shaping, polys = structuredClone(b.polys), ring = polys.flat()[sel.r];
   ring.splice(sel.i, 1); if (!sel.i) ring[ring.length - 1] = ring[0];
   shaping.sel = null; outlineNow(polys); draw();
-}
-function endShape(save) {
-  const { old, b, r, why, sheet: was, timer } = shaping; if (save && (why || !r)) return;
-  clearTimeout(timer); shaping = null; document.body.classList.remove('moving'); $('shapebar').hidden = true;
-  let now = old;
-  if (!save || b === old) { if (old) { if (b !== old) swapBlock(b, old); } else blocks = blocks.filter(x => x !== b); }
-  else {
-    now = settle(b); const shape = zones[b.id]?.shape; keepZone(now, { shape: shapeOf(now) });
-    undo = () => { if (old) swapBlock(now, old); else { blocks = blocks.filter(x => x !== now); if (zone === now) choose(null); } keepZone(now, { shape }); };
-    undoable(`${now.name} saved. Flight height ${(now.h + r.n).toFixed(1)} m EH.`);
-  }
-  if (upright.matches) snap(was);
-  if (now) { zone = now; setCard(true); }
-  show(); draw(); if (now && !known(now)) openBlock(now, false);
 }
 function paintZone(u) { // the flight lines, red ground that is too close, and the corners while an outline is changed
   const r = shaping ? shaping.r : zone && known(zone)?.r;
@@ -234,12 +238,9 @@ function showFuel() {
   put($('fuel'), fuelBar(r) + bothWays(r));
 }
 const turnedRound = r => { const o = { ...r, block: { ...r.block, rev: !r.block.rev }, route: { ...r.route, pts: [...r.route.pts].reverse(), lonlat: [...r.route.lonlat].reverse() } }; o.trip = tripOf(o, optsOf(r.block)); return o; }; // the same lines from the other end
-function bothWays(r) { // as it is flown now, beside the other way round
-  const o = turnedRound(r), at = r.block.takeoff, far = (r, i) => distText(span(r.route.pts.at(i), at)), d = o.trip.minutes - r.trip.minutes;
-  if (!Number.isFinite(d)) return '';
-  const rows = [['Battery', r => `${Math.max(1, Math.round(r.trip.share * 100))}%`], ['In the air', r => `${r.trip.minutes.toFixed(1)} min`], ['Way there', r => far(r, 0)], ['Way back', r => far(r, -1)], ['Photos', r => r.route.photos]];
-  return `<table class="set ways"><thead><tr><th scope="col"></th><th scope="col">Now</th><th scope="col">Other way</th></tr></thead><tbody>${rows.map(([n, f]) => `<tr><td>${n}</td><td>${f(r)}</td><td>${f(o)}</td></tr>`).join('')}</tbody></table>
-    <button type="button" data-reverse>${icon('swap')} Reverse the route</button><p class="mut">${Math.abs(d) < 0.05 ? 'Both ways take the same time.' : `The other way takes ${Math.round(Math.abs(d) * 60)} s ${d < 0 ? 'less' : 'more'}.`}</p>`;
+function bothWays(r) { // the button stands out when the other way round is better
+  const less = Math.round((r.trip.minutes - turnedRound(r).trip.minutes) * 60), better = less >= 5;
+  return `<button type="button" data-reverse${better ? ' class="better"' : ''}>${icon('swap')}Reverse the route${better ? `<b>saves ${less} s</b>` : ''}</button>`;
 }
 function reverseNow() {
   if (!trip?.r || !flightNow) return;
@@ -314,7 +315,7 @@ function solidHere() { // the same part as on the flat map
   toSolid([x - w, y - h, x + w, y + h]);
 }
 $('solid').addEventListener('click', solidHere);
-$('newblock').addEventListener('click', () => startShape(null));
-$('shapesave').addEventListener('click', () => endShape(true)); $('shapestop').addEventListener('click', () => endShape(false)); $('shapedrop').addEventListener('click', dropCorner);
+$('newblock').addEventListener('click', () => editBlock(null));
+$('shapedrop').addEventListener('click', dropCorner);
 $('fuel').addEventListener('click', e => { if (e.target.closest('[data-reverse]')) reverseNow(); });
 $('kmz').addEventListener('click', missionNow);
