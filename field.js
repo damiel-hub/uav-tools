@@ -95,6 +95,10 @@ const put = (el, html) => { if (el.put !== html) el.innerHTML = el.put = html; }
 const figure = (value, unit, name, look = '') => `<div${look && ` class="${look}"`}><b>${value}${unit && value !== '–' ? `<small> ${unit}</small>` : ''}</b><span>${name}</span></div>`;
 const demEh = at => { const z = heightAt(...at), n = geoidAt(...at); return z === null || n === null ? null : z + n; };
 const coords = (at, exact) => `<dl>${copyRow('WGS84', latLon(at, exact ? 9 : 7))}${copyRow('Degrees', dmsPair(...proj.toLonLat(...at), exact ? 4 : 1))}${copyRow(esc(proj.name), metres(at, exact ? 3 : 1))}</dl>`; // the coordinates of a place, the same everywhere
+function heightRows(at, sign, name, eh) { // a height that is written down, as EH and OH, to be copied
+  const n = geoidAt(...at); if (eh === null || n === null) return '';
+  return [['EH', eh], ['OH', eh - n]].map(([k, v]) => `<dt>${icon(sign)}${name} ${k}</dt><dd class="copy">${v.toFixed(3)} m${btn(icon('copy'), `data-copy="${v.toFixed(3)}" title="Copy" aria-label="Copy ${name} ${k}"`)}</dd>`).join('');
+}
 function four(at, dem, sat, name, k = 1, look = '') { // four heights: from the terrain and from satellites, each as EH and OH
   const n = geoidAt(...at), cell = (v, k, look) => `<div${look && ` class="${look}"`}>${v === null || n === null ? '<span class="mut">–</span>' : `${v.toFixed(k)}<small> m</small>`}</div>`, line = (i, name, v, k, look) => `<span class="src">${icon(i)}${name}</span>${cell(v, k, look)}${cell(v === null ? null : v - n, k, look)}`;
   return `<div class="four"><span></span><span>EH, ellipsoidal</span><span>OH, sea level</span>${line('terrain', 'DEM', dem, 1, '')}${line('sat', name, sat, k, look)}</div>`;
@@ -117,15 +121,15 @@ function showFlight() {
   put($('startat'), `<div class="f">Take off from</div>${me && chosen ? `<div class="seg" role="group" aria-label="Take off from">${btn('Current location', `data-from="me" aria-pressed="${!there}"`)}${btn(esc(chosen.name), `data-from="place" aria-pressed="${there}"`)}</div>` : `<strong>${there ? esc(chosen.name) : 'Current location'}</strong>`}`);
   const spotNow = there ? chosen : 'me';
   if (heightOf !== spotNow) { heightOf = spotNow; source = there ? 'dem' : 'gps'; } // the phone only measures where it is
-  const n = geoidAt(...p.at), dem = demEh(p.at), own = there ? null : phoneEh(), gap = own === null || dem === null ? null : own - dem;
-  put($('height'), takeoffHeight(there, dem, own, gap, n));
+  const n = geoidAt(...p.at), dem = demEh(p.at), kept = there ? chosen.eh ?? chosen.p?.mark?.high ?? null : null, own = kept ?? (me ? phoneEh() : null), gap = own === null || dem === null ? null : own - dem;
+  put($('height'), takeoffHeight(there, dem, own, gap, n, kept));
   const start = list.filter(b => b.takeoff).map(b => ({ b, ...bearing(p.at, b.takeoff), off: contains(b, p.at) ? 0 : toEdge(b, p.at).dist })).sort((a, b) => a.dist - b.dist || a.off - b.off)[0]; // several blocks can share a takeoff point: then the one you are in
   if (!list.includes(picked)) picked = (start?.dist < 100 && start.b) || list.find(b => contains(b, p.at)) || [...list].sort((a, b) => toEdge(a, p.at).dist - toEdge(b, p.at).dist)[0];
   const names = list.map(b => b.name).join('\n');
   if ($('block').dataset.names !== names) { $('block').dataset.names = names; $('block').innerHTML = list.map((b, i) => `<option value="${i}">${esc(b.name)}</option>`).join(''); }
   if (document.activeElement !== $('block')) $('block').value = list.indexOf(picked);
   const b = picked, nb = geoidAt(...middle(b)) ?? 0, P = source === 'gps' ? own : dem, bad = text => put($('set'), `<p class="bad">${esc(text)}</p>`);
-  if (P === null || P === undefined) return bad(source === 'gps' ? 'This phone gives no height yet. Wait in an open place, or choose DEM.' : there ? 'No terrain here. Take off from another place.' : 'No terrain here. Choose GPS.');
+  if (P === null || P === undefined) return bad(source === 'gps' ? !me ? 'Tap the arrow on the map first, so the phone can measure its height, or choose DEM.' : 'This phone gives no height yet. Wait in an open place, or choose DEM.' : there ? 'No terrain here. Choose GPS, or another place.' : 'No terrain here. Choose GPS.');
   let way;
   try { way = highestBetween(b.polys.map(q => q[0]), p.at); } catch (e) { return bad(`${b.name}: ${e.message}`); }
   const top = way.z + (geoidAt(...way.at) ?? 0), c = controller(b.h + nb, b.target + nb, P, top, b.clear ?? clear, b.set?.rth), asl = aslAt(...middle(b), b.h);
@@ -138,12 +142,15 @@ function showFlight() {
     <p class="mut">${p4 || !b.heights ? 'Another takeoff point needs new numbers.' : b.heights === 'asl' ? 'At another takeoff point, only Safe Takeoff and RTH Altitude change.' : 'At another takeoff point, type all of these numbers again.'}</p>
     <details${allOpen ? ' open' : ''}><summary>All numbers</summary>${controllerTable(b.drone, c, asl, b.above)}
       <table class="set"><tbody>${[['RTK height in the air (EH)', `${(b.h + nb).toFixed(0)} m`], ['Highest ground on the way', `${top.toFixed(0)} m`], ['Flight height − takeoff', `${(b.h + nb).toFixed(1)} − ${P.toFixed(1)}`]].map(([k, v]) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`).join('')}</tbody></table></details>`);
-  flightNow = { b, at: p.at, P, c, from: source };
+  flightNow = { b, at: p.at, P, c, from: source === 'gps' && there && chosen.eh !== undefined ? 'gnss' : source };
 }
-function takeoffHeight(there, dem, own, gap, n) { // where the height of the takeoff point comes from. Where I stand both are there, and the difference may show that the ground has changed
-  const m = v => v === null ? '–' : `${v.toFixed(1)} m`, one = (k, i, name, v) => btn(`${icon(i)} ${name} ${m(v)}`, `data-source="${k}" aria-pressed="${source === k}"`), far = Math.abs(gap ?? 0), err = Math.max(5, 2 * (me?.altAcc || 5)), way = gap >= 0 ? 'higher' : 'lower';
-  if (there) return `<div class="f">Takeoff height (EH)</div><strong class="from">${icon('terrain')} DEM ${m(dem)}</strong>`;
-  return `<div class="f">Takeoff height (EH)</div><div class="seg" role="group" aria-label="Takeoff height from">${one('gps', 'sat', 'GPS', own)}${one('dem', 'terrain', 'DEM', dem)}</div>${gap === null ? '' : far <= err ? `<p class="mut">GPS is ${far.toFixed(1)} m ${way}, which its error explains.</p>` : `<p class="bad">GPS is ${far.toFixed(0)} m ${way} than the DEM. ${Math.abs(far - Math.abs(n)) < 6 && far > 15 ? 'That is about the geoid height, so this phone may give the other kind of height. Choose DEM.' : 'Either the fix is poor, or the ground has changed since the DEM was made. Look at the height on the drone before you choose.'}</p>`}`;
+function takeoffHeight(there, dem, own, gap, n, kept) { // where the height of the takeoff point comes from. kept: a height that was saved with the selected point. The difference may show that the ground has changed
+  const m = v => v === null ? '–' : `${v.toFixed(1)} m`, gnss = there && chosen.eh !== undefined, name = gnss ? 'GNSS' : 'GPS', one = (k, i, name, v) => btn(`${icon(i)} ${name} ${m(v)}`, `data-source="${k}" aria-pressed="${source === k}"`), far = Math.abs(gap ?? 0), err = gnss ? 2 : Math.max(5, 2 * (kept === null && me?.altAcc || 5)), way = gap >= 0 ? 'higher' : 'lower';
+  const live = there && kept === null, away = live && me ? bearing(me.at, chosen.at).dist : 0; // the phone measures where it is, not at the place that was tapped
+  const note = own === null ? '' : live && away > Math.max(15, me.acc) ? source === 'gps' ? `<p class="bad">GPS is the height where you stand, ${distText(away)} from there. Choose it only when both are equally high.</p>` : ''
+    : gap === null ? '' : far <= err ? `<p class="mut">${name} is ${far.toFixed(1)} m ${way}, which its error explains.</p>`
+    : `<p class="bad">${name} is ${far.toFixed(0)} m ${way} than the DEM. ${Math.abs(far - Math.abs(n)) < 6 && far > 15 ? gnss ? 'That is about the geoid height, so EH and OH may be mixed up.' : 'That is about the geoid height, so this phone may give the other kind of height. Choose DEM.' : gnss ? 'The ground may have changed since the DEM was made.' : 'Either the fix is poor, or the ground has changed since the DEM was made. Look at the height on the drone before you choose.'}</p>`;
+  return `<div class="f">Takeoff height (EH)</div><div class="seg" role="group" aria-label="Takeoff height from">${one('gps', 'sat', name, own)}${one('dem', 'terrain', 'DEM', dem)}</div>${note}`;
 }
 
 // ---------- the selected place, points ----------
@@ -157,12 +164,12 @@ function showPlace() { // the page of what is selected
   const { at, eh, p, rough, note } = chosen, inside = blocks.filter(b => contains(b, at)), own = p && noteOf(p);
   put($('place'), `<h2>${esc(name)}</h2>${note ? `<p class="bad">${esc(note)}</p>` : ''}${own ? `<p>${esc(own)}</p>` : ''}
     ${b ? `<div id="way"><div class="big">${distText(b.dist)}</div><div><strong>${b.text}</strong> ${b.deg.toFixed(0)}°</div>${dial()}</div>${b.dist < me.acc ? '<p><strong>Look around for it now.</strong> You are within the GPS error.</p>' : ''}` : ''}
-    ${four(at, demEh(at), eh ?? p?.mark?.high ?? null, eh === undefined ? 'GPS' : 'GNSS', eh === undefined ? 1 : 3)}
-    <p class="mut">${esc(`${inside.length ? `In ${inside.map(b => b.name).join(', ')}` : 'Outside every block'}${p?.mark ? `. ${markText(p)}` : ''}${p?.home ? `. Moved here, ${distText(bearing(proj.fromLonLat(...p.home.lonlat), at).dist)} from its place` : ''}${p?.from ? `. EH from the column “${p.from}”` : ''}`)}</p>
-    ${coords(at, !rough && !p?.mark || eh !== undefined)}
+    ${(t => t.length ? `<p class="mut">${esc(t.join('. '))}</p>` : '')([p?.mark && `Saved ${when(p.mark.time)}`, p && editedAt(p) && `Edited ${when(editedAt(p))}`, p?.home && `Moved ${distText(bearing(proj.fromLonLat(...p.home.lonlat), at).dist)} from its place`, p?.from && `EH from the column “${p.from}”`].filter(Boolean))}
+    ${coords(at, true).replace('</dl>', `${heightRows(at, 'terrain', 'DEM', demEh(at))}${heightRows(at, 'sat', eh === undefined ? 'GPS' : 'GNSS', eh ?? p?.mark?.high ?? null)}</dl>`)}
     ${flyable().length ? `<div class="row">${btn('Take off here', 'data-off')}${inside.map(b => b.h === undefined || b === picked ? '' : btn(`Fly ${esc(b.name)}`, `data-fly="${blocks.indexOf(b)}"`)).join('')}</div>` : ''}`);
   turnDial();
 }
+const heads = (...names) => names.map(n => `<span>${n}</span>`).join('');
 function lines(el, list, tell) { // the lines of a list; tell: item → [name, note, right, far right, stands out]
   if (swipe) return; // not under a finger that slides a line
   el.items = list; if (swiped?.el === el && !list.includes(swiped.p)) swiped = null;
@@ -181,22 +188,23 @@ function showList() {
   const list = typed ? [typed] : found, where = at => esc(blocks.filter(b => contains(b, at)).map(b => b.name).join(', ') || 'none');
   $('plist').hidden = !list.length; $('none').hidden = !!list.length;
   $('none').textContent = q ? 'No point has this name. For a place, type latitude and longitude, or E and N.' : 'No points yet. Add files with +, or type coordinates.';
+  put($('phead'), list.length ? heads('Point', me ? 'Distance' : `${esc(proj.name)} E, N`, me ? 'Direction' : 'Block') : '');
   lines($('plist'), list, p => { const d = me && bearing(me.at, p.at); return [p.name, noteOf(p), d ? distText(d.dist) : metres(p.at, 0), d ? d.text : where(p.at), chosen && chosen.p === p]; });
 }
 function showCalc() { // conv is what was typed here; it has nothing to do with what is selected on the map
   const at = conv?.at, dem = at ? demEh(at) : null, n = at ? geoidAt(...at) : null, eh = $('eh').value.trim() === '' ? null : Number($('eh').value), gap = eh === null || dem === null ? 0 : Math.abs(eh - dem), lost = !at && $('cq').value.trim() && $('hits').hidden;
   $('savecalc').hidden = !at;
-  put($('cres'), at ? `${conv.note ? `<p class="bad">${esc(conv.note)}</p>` : ''}${gap > 15 ? `<p class="bad">${gap.toFixed(0)} m away from the DEM. ${Math.abs(gap - Math.abs(n)) < 6 ? 'EH and OH may be mixed up.' : 'Check the numbers.'}</p>` : ''}${coords(at, true)}${dem === null ? '' : `<p class="mut">DEM here: EH ${dem.toFixed(1)} m, OH ${heightAt(...at).toFixed(1)} m</p>`}` : lost ? '<p class="bad">No point has this name. For a place, type latitude and longitude, or E and N.</p>' : '');
+  put($('cres'), at ? `${conv.note ? `<p class="bad">${esc(conv.note)}</p>` : ''}${gap > 15 ? `<p class="bad">${gap.toFixed(0)} m away from the DEM. ${Math.abs(gap - Math.abs(n)) < 6 ? 'EH and OH may be mixed up.' : 'Check the numbers.'}</p>` : ''}${coords(at, !conv.rough)}${dem === null ? '' : `<p class="mut">DEM here: EH ${dem.toFixed(1)} m, OH ${heightAt(...at).toFixed(1)} m</p>`}` : lost ? '<p class="bad">No point has this name. For a place, type latitude and longitude, or E and N.</p>' : '');
 }
 function setConv(what, typing) { // a height that was typed for another place must not stay
-  if (!typing) { $('cq').value = what ? what.name : ''; $('hits').hidden = true; $('eh').value = $('oh').value = ''; }
+  if (!typing) { $('cq').value = !what ? '' : what.rough ? latLon(what.at, 7) : what.name; $('hits').hidden = true; $('eh').value = $('oh').value = ''; }
   conv = what; showConvert(what?.eh === undefined);
-  if (what && inMap(what.at)) { page.moved(); [view.x, view.y] = what.at; }
+  if (what && !what.tapped && inMap(what.at)) { page.moved(); [view.x, view.y] = what.at; } // the map stays still under a finger
   show(); draw();
 }
 function saveCalc() {
   const eh = $('eh').value.trim() === '' ? undefined : Number($('eh').value);
-  if (conv) openForm({ place: { at: conv.at, name: conv.name, eh }, mine: null, from: 'place', note: eh === undefined ? '' : `RTK base, antenna ${$('mast').value || 0} m` });
+  if (conv) openForm({ place: { at: conv.at, name: conv.name, eh, rough: conv.rough }, mine: null, from: 'place', note: eh === undefined ? '' : `RTK base, antenna ${$('mast').value || 0} m` });
 }
 let untold = true;                 // the box was empty when typing began, so a height that is there already belongs to what is being typed
 let offered = [];                  // the names below the box
@@ -217,7 +225,7 @@ function showChip() { // on the map, so it is there with every tab, and with the
 // ---------- marks: places that were saved here. Planned points can get a name and a note, too ----------
 
 const noteOf = p => p.mark ? p.mark.note : p.note;
-const markText = p => `Saved ${new Date(p.mark.time).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${p.mark.acc !== undefined ? `, phone GPS ±${p.mark.acc.toFixed(0)} m${Number.isFinite(p.mark.high) ? `, phone EH ${p.mark.high.toFixed(1)} m` : ''}` : p.mark.typed ? ', typed coordinates' : ', picked on the map'}`;
+const when = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), editedAt = p => p.mark ? p.mark.edited : p.edited;
 let edits = {};                    // what was changed here on the points of the package, by p.id: {name, note, gone}
 const full = () => say(['This phone has no room to keep the change. Share your marks before you close the app']);
 const keepEdits = () => store.set('field:edits', edits).catch(full);
@@ -231,16 +239,16 @@ function relocate(p, to) { // a planned takeoff point takes its blocks along
 }
 function putPoint(p, to) { // moves a point, and keeps that
   relocate(p, to); sortedFrom = null; if (chosen?.p === p) chosen = asPlace(p);
-  keepPoint(p, { place: p.home && { lonlat: proj.toLonLat(...p.at), was: spotKey(p.home.lonlat) } });
+  keepPoint(p, { edited: p.edited, place: p.home && { lonlat: proj.toLonLat(...p.at), was: spotKey(p.home.lonlat) } });
 }
 function goHome(p) { // back to the place it had in the package or file
-  const old = { at: p.at, eh: p.eh, from: p.from, home: p.home };
-  putPoint(p, { at: proj.fromLonLat(...p.home.lonlat), eh: p.home.eh, from: p.home.from, home: undefined });
+  const old = { at: p.at, eh: p.eh, from: p.from, home: p.home, edited: p.edited };
+  putPoint(p, { at: proj.fromLonLat(...p.home.lonlat), eh: p.home.eh, from: p.home.from, home: undefined, edited: Date.now() });
   undo = () => putPoint(p, old); undoable(`${p.name} is back in its place.`); fitBox(grow([...p.at, ...p.at], 80)); show(); draw();
 }
 function planned(list) { // the points of a package, with what was changed here
   const times = {};
-  for (const p of list) { const n = times[p.name] = (times[p.name] || 0) + 1; p.id = n > 1 ? `${p.name}#${n}` : p.name; const e = edits[p.id]; if (e?.name) p.name = e.name; if (e?.note) p.note = e.note; if (e?.place?.was === spotKey(proj.toLonLat(...p.at))) { p.home = homeOfPoint(p); relocate(p, { at: proj.fromLonLat(...e.place.lonlat), eh: undefined, from: undefined }); } }
+  for (const p of list) { const n = times[p.name] = (times[p.name] || 0) + 1; p.id = n > 1 ? `${p.name}#${n}` : p.name; const e = edits[p.id]; if (e?.name) p.name = e.name; if (e?.note) p.note = e.note; if (e?.edited) p.edited = e.edited; if (e?.place?.was === spotKey(proj.toLonLat(...p.at))) { p.home = homeOfPoint(p); relocate(p, { at: proj.fromLonLat(...e.place.lonlat), eh: undefined, from: undefined }); } }
   return list.filter(p => !edits[p.id]?.gone);
 }
 const bringBack = () => { for (const e of Object.values(edits)) delete e.gone; for (const z of Object.values(zones)) delete z.gone; undo = null; keepZones(); return keepEdits(); }; // with a package that is added again, deleted points are there again
@@ -269,8 +277,9 @@ function saveForm() {
   const { p: old, place, mine, from } = draft, name = $('fname').value.replace(/[,;\s"]+/g, ' ').trim(), note = $('fnote').value.trim(); // a comma would break the shared table
   if (!name) return $('fname').focus();
   if (old) {
-    old.name = name; if (old.mark) old.mark.note = note; else old.note = note;
-    keepPoint(old, { name, note }); if (chosen?.p === old) { chosen.name = name; } if (old.polys) nameStarts();
+    const edited = name === old.name && note === (noteOf(old) || '') ? editedAt(old) : Date.now();
+    old.name = name; if (old.mark) Object.assign(old.mark, { note, edited }); else Object.assign(old, { note, edited });
+    keepPoint(old, { name, note, edited }); if (chosen?.p === old) { chosen.name = name; } if (old.polys) nameStarts();
   } else {
     const p = from === 'me' ? { name, at: mine.at, mark: { ...mine.mark, note } } : { name, at: [...place.at], ...(place.eh === undefined ? {} : { eh: place.eh }), mark: { time: Date.now(), note, ...(place.rough ? {} : { typed: true }) } };
     points = [p, ...points]; sortedFrom = null; keepMarks();
@@ -303,10 +312,10 @@ function crossAt() { // the place under the cross; null in the sky
   const b = canvas.getBoundingClientRect(); return scene.aim({ clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 })?.at || null;
 }
 function endMove(save) {
-  const { p, sheet: was } = moving, at = follow && me ? [...me.at] : crossAt(), old = { at: p.at, mark: p.mark, eh: p.eh, from: p.from, home: p.home }, high = follow && me ? phoneEh() : null;
+  const { p, sheet: was } = moving, at = follow && me ? [...me.at] : crossAt(), old = { at: p.at, mark: p.mark, eh: p.eh, from: p.from, home: p.home, edited: p.edited }, high = follow && me ? phoneEh() : null;
   moving = null; $('movebar').hidden = true; document.body.classList.remove('moving');
   if (save && at && Math.hypot(at[0] - p.at[0], at[1] - p.at[1]) > 0.01) {
-    putPoint(p, { at, eh: undefined, from: undefined, ...(p.mark ? { mark: { time: Date.now(), note: p.mark.note, ...(follow && me ? { acc: me.acc, ...(high === null ? {} : { high }) } : {}) } } : { home: p.home || homeOfPoint(p) }) }); // no longer where it was measured, so a measured height does not belong to it any more
+    putPoint(p, { at, eh: undefined, from: undefined, ...(p.mark ? { mark: { time: p.mark.time, edited: Date.now(), note: p.mark.note, ...(follow && me ? { acc: me.acc, ...(high === null ? {} : { high }) } : {}) } } : { home: p.home || homeOfPoint(p), edited: Date.now() }) }); // no longer where it was measured, so a measured height does not belong to it any more
     undo = () => putPoint(p, old); undoable(`${p.name} moved.${old.eh === undefined ? '' : ' Its measured height is gone.'}`);
   }
   if (upright.matches) snap(was);
@@ -359,7 +368,7 @@ function show() {
   $('gps').setAttribute('aria-pressed', follow);
   if (me && (!sortedFrom || bearing(me.at, sortedFrom).dist > 30)) { sortedFrom = me.at; points = [...points].sort((a, b) => bearing(me.at, a.at).dist - bearing(me.at, b.at).dist); } // only after walking 30 m, or the list would jump under a finger
   $('solid').hidden = !canPlan();
-  showHere(); showFlight(); $('kmz').hidden = !flightNow || !canPlan(); $('kmz').textContent = `Save ${flightNow?.b.drone === 'p4' ? 'KML' : 'KMZ'} for the controller`; showFuel(); showList(); showBlocks(); showPlace(); showTune(); showCalc(); showChip(); showData();
+  showHere(); showFlight(); $('kmz').hidden = !flightNow || !canPlan(); $('kmz').textContent = `Save ${flightNow?.b.drone === 'p4' ? 'KML' : 'KMZ'} for the controller`; showFuel(); if (scene.on) freshRows(); showList(); showBlocks(); showPlace(); showTune(); showCalc(); showChip(); showData();
   if (chosen && bare() && !moving) readout(chosen.at); else $('readout').hidden = true; // the panel says the same
 }
 const asPlace = p => ({ at: p.at, name: p.name, eh: p.eh, p });
@@ -384,9 +393,19 @@ page.tap = (at, near, on) => { // on: the block that was hit in 3D
   if (held1) return show(); // the finger was held: that opened the menu
   if (moving) { if (scene.on) scene.look(grow([...at, ...at], 60), true); else { page.moved(); [view.x, view.y] = at; } show(); return draw(); }
   if (shaping) { shaping.sel = null; judge(); show(); return draw(); }
+  if (!card && !$('p-calc').hidden) { // with Convert open, a tap is a position to convert; the same one again empties the box
+    const same = conv && (near ? near === conv.p : pixels(conv.at, at) < 22);
+    setConv(same ? null : { ...(near ? asPlace(near) : { at, name: 'Tapped place', rough: true }), tapped: true });
+    if (!same && upright.matches && !sheet.now) snap(0.58);
+    return;
+  }
   if (chosen && (near ? near === chosen.p : pixels(chosen.at, at) < 22)) { // the same place once more: let go of it, or show its page when only the map knows about it
     if (card || bare() || !$('p-fly').hidden) return choose(null);
     setCard(true); return show();
+  }
+  if (!card && !$('p-fly').hidden && !near) { // in Flight, a block that is tapped is the one to fly; inside that block, or outside all of them, it is the takeoff place
+    const inIt = b => b === on || contains(b, at), b = picked && inIt(picked) ? null : flyable().filter(inIt).sort((a, b) => a.ha - b.ha)[0];
+    if (b) { picked = b; show(); return draw(); }
   }
   const b = !near && (card || $('p-fly').hidden) && (on || blocks.filter(b => contains(b, at)).sort((a, b) => a.ha - b.ha)[0]);
   if (b && b !== zone && !(chosen && !chosen.p && contains(b, chosen.at))) { openBlock(b, false); if (scene.on && bare() && upright.matches) snap(0.58); return; } // first the block; a tap in the block that is open means the place itself
@@ -412,7 +431,8 @@ page.paint = u => {
   const inside = me ? blocks.filter(b => contains(b, me.at)) : [];
   drawBase();
   drawBlocks([...inside, ...[picked, zone, shaping?.b].filter(Boolean)]); paintZone(u);
-  if (me && chosen) dashed(me.at, chosen.at);
+  paintFlight(u);
+  if (me && chosen && !flightShown()) dashed(me.at, chosen.at);
   if (conv && !card && !$('p-calc').hidden) { spot(conv.at, 7, '#fff', '#111'); const [x, y] = scr(conv.at); label(conv.name, x, y - 13 * u); }
   drawPoints(chosen?.p);
   if (chosen && !chosen.p) { spot(chosen.at, 7, '#fff', '#111'); const [x, y] = scr(chosen.at); label(chosen.name, x, y - 13 * u); }
@@ -618,7 +638,7 @@ $('gps').addEventListener('click', () => { // the selected place stays: this onl
 });
 $('big').addEventListener('click', () => { const on = document.body.classList.toggle('full'); $('big').setAttribute('aria-pressed', on); $('big').setAttribute('aria-label', on ? 'Show the panel again' : 'Map on the whole screen'); show(); });
 $('block').addEventListener('change', () => { picked = blocks.filter(b => b.h !== undefined)[$('block').value]; $('block').blur(); show(); fit([picked]); });
-$('toblock').addEventListener('click', () => { if (picked) fit([picked]); });
+$('toblock').addEventListener('click', () => { if (!picked) return; const at = flightNow?.at; if (at && toEdge(picked, at).dist < 6000) fitBox(join([picked.box, [...at, ...at]])); else fit([picked]); }); // with the way there and back
 $('height').addEventListener('click', e => { const b = e.target.closest('[data-source]'); if (b) { source = b.dataset.source; show(); } });
 $('set').addEventListener('toggle', e => { allOpen = e.target.open; }, true);
 

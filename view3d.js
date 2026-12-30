@@ -196,8 +196,8 @@ const scene = (() => {
       }
       parts.push({ r, strong, from, n: walls.length / 7 - from, skin: skinOf(r, strong), mid: place(middle(r.block), r.h) });
       if (strong && r.home && !r.home.error) { // the way there and the way home, at the RTH altitude
-        const { z, climb } = r.home, up = z + climb, t = r.block.takeoff, [a, b] = [r.route.pts[0], r.route.pts[r.route.pts.length - 1]];
-        path([place(a, r.h), place(a, up), place(t, up), place(t, z)], '#111111', 2.2); path([place(b, r.h), place(b, up), place(t, up)], '#111111', 2.2);
+        const { z, climb } = r.home, up = z + climb, t = r.from || r.block.takeoff, [out, back] = r.from ? [OUT, BACK] : ['#111111', '#111111'], wide = r.from ? 3.4 : 2.2, [a, b] = [r.route.pts[0], r.route.pts[r.route.pts.length - 1]];
+        path([place(a, r.h), place(a, up), place(t, up), place(t, z)], out, wide); path([place(b, r.h), place(b, up), place(t, up)], back, wide);
       }
       if (strong && !mission) { path(r.route.pts.map(p => place(p, r.h)), '#0b4f94', 1.5); for (const [a, b] of r.route.pieces) put(over, place(a, r.h), place(b, r.h), '#e0252b', 5); }
     }
@@ -301,7 +301,7 @@ const scene = (() => {
     const r = rows.find(r => r.block === lead()), home = r?.home && !r.home.error ? r.home : null;
     if (r) write(place(middle(r.block), r.h), `${r.name}  ${(r.h + r.n).toFixed(1)} m`, 8, 15, true);
     if (home) {
-      const t = r.block.takeoff, m = r.route.pts[r.route.pts.length - 1], top = place(home.way.at, home.way.z), h = home.way.z + (geoidAt(...home.way.at) ?? 0);
+      const t = r.from || r.block.takeoff, m = r.route.pts[r.route.pts.length - 1], top = place(home.way.at, home.way.z), h = home.way.z + (geoidAt(...home.way.at) ?? 0);
       write(place([(t[0] + m[0]) / 2, (t[1] + m[1]) / 2], home.z + home.climb), `RTH altitude ${home.climb} m`, 7);
       mark(top, 5, '#fff', '#111'); write(top, `Highest on the way ${h.toFixed(0)} m`, 10);
     }

@@ -56,6 +56,7 @@ function swapBlock(old, b) { blocks = blocks.map(x => x === old ? b : x); if (pi
 
 function showBlocks() {
   $('newblock').hidden = !canPlan(); $('noblock').hidden = !!blocks.length;
+  put($('bhead'), blocks.length ? heads('Block', me ? 'Distance' : 'Area', me ? 'Direction' : '') : '');
   lines($('blist'), blocks, b => { const inside = me && contains(b, me.at), d = me && !inside && toEdge(b, me.at); return [b.name, b.note, inside ? 'You are in it' : d ? distText(d.dist) : areaText(b.ha), d ? d.text : '', b === zone || b === picked]; });
 }
 function openBlock(b, look = true) {
@@ -262,8 +263,26 @@ async function missionNow() { // the mission file with exactly the numbers that 
 
 page.target = () => chosen?.p;     // the point that stands out
 page.lead = () => shaping?.b || zone || picked; // the block that stands out
-page.spots = () => [...(chosen && !chosen.p ? [{ at: chosen.at, name: chosen.name, look: [7, '#fff', '#111'] }] : []), ...(me ? [{ at: me.at, name: '', look: [8, '#1a73e8', '#fff', 3] }] : [])];
-function refreshRows() { rows = blocks.filter(b => b.h !== undefined).flatMap(b => { try { return [flightOf(b)]; } catch { return []; } }); }
+page.spots = () => [...(conv && !card && !$('p-calc').hidden ? [{ at: conv.at, name: conv.name, look: [7, '#fff', '#111'] }] : []), ...(chosen && !chosen.p ? [{ at: chosen.at, name: chosen.name, look: [7, '#fff', '#111'] }] : []), ...(me ? [{ at: me.at, name: '', look: [8, '#1a73e8', '#fff', 3] }] : [])];
+function flightShown() { return !card && !moving && !shaping && !$('p-fly').hidden && flightNow && trip?.r && trip.b === flightNow.b ? trip.r : null; } // the flight of the Flight tab, while it is on the screen
+let rowsFor = '';                  // which way home the 3D view has
+function freshRows() { const r = flightShown(), key = r ? [r.block.name, r.home.climb, r.home.z.toFixed(0), ...flightNow.at.map(v => v.toFixed(0))].join() : ''; if (key !== rowsFor) { rowsFor = key; refreshRows(); } }
+const OUT = '#0a9a5c', BACK = '#e8590c'; // the way to the first line, and the way home
+function paintFlight(u) { // the whole flight from the takeoff point: there, the lines, and back. The drone flies both ways straight
+  const r = flightShown(); if (!r) return;
+  const names = [], at = flightNow.at, w = r.route.pts, line = (pts, wide, col) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(...scr(p)) : ctx.moveTo(...scr(p))); ctx.lineJoin = 'round'; ctx.lineWidth = wide * u; ctx.strokeStyle = col; ctx.stroke(); };
+  line(w, 3.2, 'rgba(255,255,255,.8)'); line(w, 1.4, '#0b4f94');
+  for (const [a, b, col, name] of [[at, w[0], OUT, 'Out'], [w[w.length - 1], at, BACK, 'Back']]) {
+    line([a, b], 7, '#fff'); line([a, b], 4, col);
+    const [x, y] = scr(a), [X, Y] = scr(b), long = Math.hypot(X - x, Y - y), dir = Math.atan2(Y - y, X - x); if (long < 26 * u) continue;
+    ctx.save(); ctx.translate((x + X) / 2, (y + Y) / 2); ctx.rotate(dir); ctx.beginPath(); ctx.moveTo(11 * u, 0); ctx.lineTo(-7 * u, 8 * u); ctx.lineTo(-7 * u, -8 * u); ctx.closePath(); ctx.lineWidth = 2 * u; ctx.strokeStyle = '#fff'; ctx.fillStyle = col; ctx.stroke(); ctx.fill(); ctx.restore();
+    if (long > 90 * u) names.push([name, x + (X - x) * 0.3, y + (Y - y) * 0.3 - 8 * u, 14]);
+  }
+  for (const n of names) label(...n); // over both lines
+  spot(w[0], 6, OUT); spot(w[w.length - 1], 6, BACK); if (!chosen || startAt === 'me') return;
+  spot(at, 8, '#111');
+}
+function refreshRows() { const now = flightShown(); rows = blocks.filter(b => b.h !== undefined).flatMap(b => { try { return [now && b === flightNow.b ? { ...now, block: b, from: flightNow.at } : flightOf(b)]; } catch { return []; } }); }
 let solidFrom = null;              // how high the panel was before the 3D view
 function flat() { if (!scene.on) return; scene.close(); if (solidFrom && upright.matches && !sheet.now) snap(solidFrom); solidFrom = null; showPhoto = true; $('solid').textContent = '3D'; $('solid').setAttribute('aria-label', '3D view'); document.body.classList.remove('solid'); show(); draw(); }
 let opening = false;
