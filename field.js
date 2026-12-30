@@ -98,7 +98,6 @@ function rows(at, eh, exact) { // the coordinates of a place, the same everywher
   return `<dl>${eh === null || n === null ? '' : `<dt>OH</dt><dd>${(eh - n).toFixed(exact && chosen?.eh !== undefined ? 3 : 1)} m&nbsp;<span class="mut">(EH − ${n.toFixed(2)})</span></dd>`}${copyRow('WGS84', latLon(at, exact ? 9 : 7))}${copyRow('Degrees', dmsPair(...proj.toLonLat(...at), exact ? 4 : 1))}${copyRow(esc(proj.name), metres(at, exact ? 3 : 1))}</dl>`;
 }
 function showHere() { // only ever about where I stand
-  $('savehere').hidden = !me;
   if (!me) return put($('here'), `<p${gpsNote ? '' : ' class="mut"'}>${esc(gpsNote || 'Tap the arrow on the map to see the height where you stand.')}</p>`);
   const dem = demEh(me.at), n = geoidAt(...me.at), own = phoneEh(), around = dem === null ? null : groundWithin(me.at, Math.min(60, me.acc)), gap = own === null || dem === null ? 0 : own - dem;
   const notes = [dem === null && (G ? 'Outside the terrain of the package' : 'The first height needs the field package'), around && around[1] - around[0] >= 1 && `${(around[0] + n).toFixed(0)}-${(around[1] + n).toFixed(0)} m within the GPS error`, own !== null && dem !== null && `The phone is ${Math.abs(gap).toFixed(1)} m ${gap >= 0 ? 'higher' : 'lower'}`, me.acc > 500 ? 'Only an approximate location is allowed: switch on Precise Location' : me.acc > 30 && 'Wait in an open place for a better fix'].filter(Boolean);
@@ -141,31 +140,35 @@ function showFlight() {
 // ---------- the selected place, points ----------
 
 const drop = name => btn(icon('close'), `data-drop aria-label="Let go of ${esc(name)}"`);
-function showPlace() {
-  $('place').hidden = !chosen; $('list').hidden = !!chosen; showMark();
-  if (!chosen) return showList();
-  const { at, name, eh, p, rough, note } = chosen, b = me && bearing(me.at, at), dem = demEh(at), inside = blocks.filter(b => contains(b, at));
-  put($('place'), `<div class="head"><h2>${esc(name)}</h2><span class="mut">${esc(inside.map(b => b.name).join(', ') || 'outside every block')}</span>${drop(name)}</div>${note ? `<p class="bad">${esc(note)}</p>` : ''}${p?.mark ? `<p class="mut">${esc(markText(p))}</p>` : ''}
+function showPlace() { // the page of what is selected
+  if (!chosen) return setCard(false);
+  const { at, name, eh, p, rough, note } = chosen, b = me && bearing(me.at, at), dem = demEh(at), inside = blocks.filter(b => contains(b, at)), own = p && noteOf(p);
+  put($('cardhead'), `<h2>${esc(name)}</h2>${b && bare() ? `<span>${esc(`${distText(b.dist)} ${b.text}`)}</span>` : ''}${p ? btn(icon('more'), `data-more aria-label="Edit, share or delete ${esc(name)}"`) : ''}${drop(name)}`);
+  put($('place'), `${note ? `<p class="bad">${esc(note)}</p>` : ''}
     ${b ? `<div id="way"><div class="big">${distText(b.dist)}</div><div><strong>${b.text}</strong> ${b.deg.toFixed(0)}°</div>${dial()}</div>${b.dist < me.acc ? '<p><strong>Look around for it now.</strong> You are within the GPS error.</p>' : ''}` : ''}
+    ${own ? `<p>${esc(own)}</p>` : ''}<p class="mut">${esc(`${inside.length ? `In ${inside.map(b => b.name).join(', ')}` : 'Outside every block'}${p?.mark ? `. ${markText(p)}` : ''}`)}</p>
     <div class="tiles">${eh === undefined ? '' : figure(eh.toFixed(3), 'm', `EH, measured${p?.from ? ` (column “${esc(p.from)}”)` : ''}`)}${figure(dem === null ? '–' : dem.toFixed(1), 'm', 'EH, DEM')}</div>
     ${rows(at, eh ?? dem, !rough && !p?.mark)}
     <div class="row">${flyable().length ? btn('Take off here', 'data-off') + inside.map(b => b.h === undefined || b === picked ? '' : btn(`Fly ${esc(b.name)}`, `data-fly="${blocks.indexOf(b)}"`)).join('') : ''}${btn('Convert, RTK base', 'data-calc')}</div>`);
   turnDial();
 }
+let listed = [];                   // what the lines of the list stand for
 let onlyMarks = false;             // the list shows my marks only
 let typed = null;                  // the place that the coordinates in the search box stand for
 function showList() {
-  const q = $('q').value.trim(), mine = points.filter(p => p.mark), found = (onlyMarks &&= !!mine.length, onlyMarks ? mine : points).filter(p => p.name.toLowerCase().includes(q.toLowerCase()));
+  if (swipe) return; // not under a finger that slides a line
+  const q = $('q').value.trim(), mine = points.filter(p => p.mark || p.note), found = (onlyMarks &&= !!mine.length, onlyMarks ? mine : points).filter(p => p.name.toLowerCase().includes(q.toLowerCase()));
   $('which').hidden = !mine.length; $('shareall').hidden = !onlyMarks;
-  for (const b of $('which').children) { b.setAttribute('aria-pressed', (b.dataset.which === 'marks') === onlyMarks); if (b.dataset.which === 'marks') b.textContent = `Marks (${mine.length})`; }
+  for (const b of $('which').children) { b.setAttribute('aria-pressed', (b.dataset.which === 'marks') === onlyMarks); if (b.dataset.which === 'marks') b.textContent = `${mine.some(p => !p.mark) ? 'Marks, notes' : 'Marks'} (${mine.length})`; }
   typed = q && !found.length ? typedPlace(q) : null; if (typed) typed.name = 'Typed position';
   const list = typed ? [typed] : found, where = at => esc(blocks.filter(b => contains(b, at)).map(b => b.name).join(', ') || 'none');
   $('plist').hidden = !list.length; $('none').hidden = !!list.length;
   $('none').textContent = q ? 'No point has this name. For a place, type latitude and longitude, or E and N.' : 'No points yet. Add files with +, or type coordinates.';
-  put($('plist'), `<thead><tr><th scope="col">Point</th><th scope="col">${me ? 'Distance' : `${esc(proj.name)} E, N`}</th><th scope="col">${me ? 'Direction' : 'Block'}</th></tr></thead><tbody>${list.map(p => {
-    const d = me && bearing(me.at, p.at);
-    return `<tr><td>${btn(esc(p.name), `data-i="${points.indexOf(p)}"`)}</td><td>${d ? distText(d.dist) : p.at.map(v => v.toFixed(0)).join(', ')}</td><td>${d ? d.text : where(p.at)}</td></tr>`;
-  }).join('')}</tbody>`);
+  listed = list; if (swiped && !list.includes(swiped.p)) swiped = null;
+  put($('plist'), list.map((p, i) => {
+    const d = me && bearing(me.at, p.at), open = swiped?.p === p, note = noteOf(p);
+    return `<div class="prow${chosen && chosen.p === p ? ' on' : ''}${open ? ' open' : ''}" role="listitem" data-i="${i}"${open ? ` style="${slid(swiped.side * ACTS_WIDE)}"` : ''}>${open ? acts(swiped.side) : ''}<button class="front" type="button"><b>${esc(p.name)}${note ? `<small>${esc(note)}</small>` : ''}</b><span>${d ? distText(d.dist) : metres(p.at, 0)}</span><span>${d ? d.text : where(p.at)}</span></button></div>`;
+  }).join(''));
 }
 let calcFor = null;                // what the Convert tab was filled in for
 function showCalc() {
@@ -174,64 +177,154 @@ function showCalc() {
   put($('cres'), at ? `${chosen.note ? `<p class="bad">${esc(chosen.note)}</p>` : ''}<dl>${copyRow('WGS84', latLon(at))}${copyRow('Degrees', dmsPair(...proj.toLonLat(...at)))}${copyRow(esc(proj.name), metres(at))}${dem === null ? '' : `<dt>DEM</dt><dd>EH ${dem.toFixed(1)} m, OH ${heightAt(...at).toFixed(1)} m</dd>`}</dl>` : lost ? '<p class="bad">No point has this name. For a place, type latitude and longitude, or E and N.</p>' : '');
 }
 let untold = true;                 // nothing was selected when typing began, so a height that is there already belongs to what is being typed
+let offered = [];                  // the names below the box
 function typeCalc() { // a name or coordinates, while they are being typed
   const bareName = s => s.toLowerCase().replace(/\s+/g, ''), q = bareName($('cq').value), named = q ? points.filter(p => bareName(p.name).includes(q)) : [], exact = named.find(p => bareName(p.name) === q), others = named.filter(p => p !== exact).slice(0, 8);
   const place = !exact && !named.length && q ? typedPlace($('cq').value) : null, what = exact ? asPlace(exact) : place && { ...place, name: 'Typed position' };
-  $('hits').hidden = !others.length; $('hits').innerHTML = others.map(p => btn(esc(p.name), `data-i="${points.indexOf(p)}"`)).join('');
+  offered = others; $('hits').hidden = !others.length; $('hits').innerHTML = others.map((p, i) => btn(esc(p.name), `data-i="${i}"`)).join('');
   if (!untold) $('eh').value = $('oh').value = '';
   chosen = conv = calcFor = what; startAt = 'me'; showConvert(what?.eh === undefined);
   if (what && inMap(what.at)) { page.moved(); [view.x, view.y] = what.at; }
   show(); draw();
 }
 function showChip() { // on the map, so it is there with every tab, and with the panel down
-  const inside = me ? blocks.filter(b => contains(b, me.at)) : [], next = me && !inside.length && blocks.map(b => ({ b, ...toEdge(b, me.at) })).sort((a, b) => a.dist - b.dist)[0], d = me && chosen && bearing(me.at, chosen.at);
+  const inside = me ? blocks.filter(b => contains(b, me.at)) : [], next = me && !inside.length && blocks.map(b => ({ b, ...toEdge(b, me.at) })).sort((a, b) => a.dist - b.dist)[0], shown = chosen && (!card || !upright.matches && bare()), d = me && shown && bearing(me.at, chosen.at); // the page of the place has its name on top already
   const mine = me ? `${inside.length ? `In ${esc(inside.map(b => b.name).join(', '))} ` : next ? `${esc(`${next.b.name} is ${distText(next.dist)} ${next.text}`)} ` : ''}<span class="acc ${me.acc > 30 ? 'no' : me.acc > 12 ? 'warn' : 'ok'}">±${me.acc.toFixed(0)}&nbsp;m</span>` : watchId === null ? '' : 'Finding your location…';
-  put($('chip'), `${chosen ? `<div class="sel"><button type="button" data-open><span>${esc(chosen.name)}${d ? ':' : ''}</span>${d ? `<span>${esc(`${distText(d.dist)} ${d.text}`)}</span>` : ''}</button>${drop(chosen.name)}</div>` : ''}${mine && `<div>${mine}</div>`}`);
-  $('chip').hidden = !chosen && !mine; headroom = $('chip').hidden ? 34 : chosen ? 92 : 50;
+  put($('chip'), `${shown ? `<div class="sel"><button type="button" data-open><span>${esc(chosen.name)}${d ? ':' : ''}</span>${d ? `<span>${esc(`${distText(d.dist)} ${d.text}`)}</span>` : ''}</button>${drop(chosen.name)}</div>` : ''}${mine && `<div>${mine}</div>`}`);
+  $('chip').hidden = !shown && !mine; headroom = $('chip').hidden ? 34 : shown ? 92 : 50;
 }
 
-// ---------- marks: places that were saved here ----------
+// ---------- marks: places that were saved here. Planned points can get a name and a note, too ----------
 
-const markText = p => `Saved ${new Date(p.mark.time).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${p.mark.acc === undefined ? ', picked on the map' : `, phone GPS ±${p.mark.acc.toFixed(0)} m${Number.isFinite(p.mark.high) ? `, phone EH ${p.mark.high.toFixed(1)} m` : ''}`}`;
-const keepMarks = () => store.set('field:marks', points.filter(p => p.mark).map(p => ({ name: p.name, lonlat: proj.toLonLat(...p.at), mark: p.mark }))).catch(() => say(['The marks could not be kept on this phone. Share them before you close the app']));
-let markOf = null;                 // the mark that is in the two boxes
-function showMark() {
-  const p = chosen?.p?.mark ? chosen.p : null;
-  $('savemark').hidden = !chosen || !!chosen.p; $('mark').hidden = !p;
-  if (p !== markOf) { markOf = p; $('mname').value = p?.name ?? ''; $('mnote').value = p?.mark.note ?? ''; calm(); }
+const noteOf = p => p.mark ? p.mark.note : p.note;
+const markText = p => `Saved ${new Date(p.mark.time).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${p.mark.acc !== undefined ? `, phone GPS ±${p.mark.acc.toFixed(0)} m${Number.isFinite(p.mark.high) ? `, phone EH ${p.mark.high.toFixed(1)} m` : ''}` : p.mark.typed ? ', typed coordinates' : ', picked on the map'}`;
+let edits = {};                    // what was changed here on the points of the package, by p.id: {name, note, gone}
+const full = () => say(['This phone has no room to keep the change. Share your marks before you close the app']);
+const keepEdits = () => store.set('field:edits', edits).catch(full);
+const keepMarks = () => store.set('field:marks', points.filter(p => p.mark).map(p => ({ name: p.name, lonlat: proj.toLonLat(...p.at), mark: p.mark }))).catch(full);
+function keepPoint(p, change) { if (p.mark) keepMarks(); else if (p.file) keep(); else { edits[p.id] = { ...edits[p.id], ...change }; keepEdits(); } }
+function planned(list) { // the points of a package, with what was changed here
+  const times = {};
+  for (const p of list) { const n = times[p.name] = (times[p.name] || 0) + 1; p.id = n > 1 ? `${p.name}#${n}` : p.name; const e = edits[p.id]; if (e?.name) p.name = e.name; if (e?.note) p.note = e.note; }
+  return list.filter(p => !edits[p.id]?.gone);
 }
-function addMark(at, more) {
-  const n = 1 + Math.max(0, ...points.map(p => +(p.mark && p.name.match(/^Mark (\d+)$/)?.[1] || 0))), p = { name: `Mark ${n}`, at: [...at], mark: { time: Date.now(), ...more } };
-  points = [p, ...points]; sortedFrom = null; keepMarks(); choose(asPlace(p)); $('mark').scrollIntoView({ block: 'nearest' }); // ready for a name
+const bringBack = () => { for (const e of Object.values(edits)) delete e.gone; undo = null; return keepEdits(); }; // with a package that is added again, deleted points are there again
+
+let draft = null;                  // what the form is about: {p: the point to edit} or {place, mine, from: 'me' or 'place'}
+function record() { // the pin on the map: the place that was tapped, or else where I stand
+  const place = chosen && !chosen.p ? chosen : null, high = me && phoneEh(), by = me && chosen?.p && !chosen.p.mark && bearing(me.at, chosen.at).dist < Math.max(15, me.acc);
+  if (!me && !place) { if (watchId === null) { wanted = true; startGps(); } return news(watchId === null ? gpsNote : 'No location yet. Wait for the blue dot, or tap a place on the map first.'); }
+  openForm({ place, mine: me && { at: [...me.at], late: (Date.now() - me.time) / 1000, mark: { time: me.time, acc: me.acc, ...(high === null ? {} : { high }) } }, from: place ? 'place' : 'me', note: by ? `At ${chosen.name}` : '' });
 }
-let sure = 0;                      // Delete waits for its second tap
-function calm() { clearTimeout(sure); sure = 0; $('mdel').textContent = 'Delete'; }
+function openForm(d) {
+  draft = d; shutMenu();
+  $('ftitle').textContent = d.p ? `Edit ${d.p.name}` : 'New mark';
+  $('fname').value = d.p ? d.p.name : `Mark ${1 + Math.max(0, ...points.map(p => +(p.mark && p.name.match(/^Mark (\d+)$/)?.[1] || 0)))}`; $('fnote').value = d.p ? noteOf(d.p) || '' : d.note;
+  showForm(); $('form').showModal(); $('ftitle').focus(); // the keyboard waits until a box is tapped
+}
+function showForm() {
+  const { p, place, mine, from } = draft, at = p ? p.at : from === 'me' ? mine.at : place.at, late = !p && from === 'me' ? mine.late : 0;
+  $('ffrom').hidden = !place || !mine; if (place) $('ffrom').lastElementChild.textContent = place.name;
+  for (const b of $('ffrom').children) b.setAttribute('aria-pressed', b.dataset.from === from);
+  $('fwhere').innerHTML = `${p || place && mine ? '' : `<strong>${from === 'me' ? 'Where you stand' : esc(place.name)}</strong> `}${latLon(at, 7)}${!p && from === 'me' ? ` ±${mine.mark.acc.toFixed(0)}&nbsp;m` : ''}${late > 30 ? `<br><span class="bad">The phone gave this position ${late > 90 ? `${Math.round(late / 60)} minutes` : `${Math.round(late)} seconds`} ago.</span>` : ''}`;
+}
+function shutForm() { draft = null; if ($('form').open) $('form').close(); }
+function saveForm() {
+  if (!draft) return;
+  const { p: old, place, mine, from } = draft, name = $('fname').value.replace(/[,;\s"]+/g, ' ').trim(), note = $('fnote').value.trim(); // a comma would break the shared table
+  if (!name) return $('fname').focus();
+  if (old) {
+    old.name = name; if (old.mark) old.mark.note = note; else old.note = note;
+    keepPoint(old, { name, note }); if (chosen?.p === old) { chosen.name = name; if (calcFor === chosen) $('cq').value = name; }
+  } else {
+    const p = from === 'me' ? { name, at: mine.at, mark: { ...mine.mark, note } } : { name, at: [...place.at], mark: { time: Date.now(), note, ...(place.rough ? {} : { typed: true }) } };
+    points = [p, ...points]; sortedFrom = null; keepMarks();
+    if (from === 'place' && chosen === place) { const now = asPlace(p); if (calcFor === chosen) { calcFor = now; $('cq').value = name; } if (heightOf === chosen) heightOf = now; chosen = conv = now; } // the same place, now with a name: heights that were typed for it stay
+    news(`${name} saved.`);
+  }
+  shutForm(); show(); draw();
+}
+
+let undo = null;                   // brings back what was deleted or moved last
+const undoable = text => say([], '', `${esc(text)}${btn('Undo', 'data-undo')}`);
+function remove(p) {
+  if (moving) endMove(false);
+  points = points.filter(q => q !== p); if (chosen?.p === p) choose(null);
+  keepPoint(p, { gone: true }); undo = () => { points = [p, ...points]; sortedFrom = null; keepPoint(p, { gone: false }); };
+  undoable(`${p.name} deleted.`); show(); draw();
+}
+let moving = null;                 // the mark that is being moved: {p, sheet}. The map slides under a cross that stays in the middle
+function startMove(p) {
+  if (chosen && chosen.p !== p) choose(null);
+  moving = { p, sheet: sheet.now }; $('movebar').hidden = false; $('movename').textContent = `Slide the map to move ${p.name}`; document.body.classList.add('moving');
+  page.moved(); [view.x, view.y] = p.at; view.s = Math.max(view.s, canvas.width / 400);
+  if (upright.matches) snap(0);
+  show(); draw();
+}
+function endMove(save) {
+  const { p, sheet: was } = moving, at = follow && me ? [...me.at] : [view.x, view.y], old = { at: p.at, mark: p.mark }, high = follow && me ? phoneEh() : null;
+  moving = null; $('movebar').hidden = true; document.body.classList.remove('moving');
+  const put = to => { Object.assign(p, to); sortedFrom = null; if (chosen?.p === p) { chosen = conv = asPlace(p); } keepMarks(); };
+  if (save && Math.hypot(at[0] - p.at[0], at[1] - p.at[1]) > 0.01) {
+    put({ at, mark: { time: Date.now(), note: p.mark.note, ...(follow && me ? { acc: me.acc, ...(high === null ? {} : { high }) } : {}) } }); // no longer where the phone measured it
+    undo = () => put(old); undoable(`${p.name} moved.`);
+  }
+  if (upright.matches) snap(was);
+  show(); draw();
+}
+
+const ACTS = { edit: ['edit', 'Edit', p => openForm({ p })], move: ['move', 'Move', startMove], share: ['share', 'Share', p => sharePoint(p)], delete: ['trash', 'Delete', remove] };
+let menuFor = null;
+function openMenu(p, x, y) { // everything that can be done with a point: by holding it, or with the three dots on its card
+  menuFor = p; const m = $('menu');
+  m.innerHTML = `<strong>${esc(p.name)}</strong>${Object.entries(ACTS).filter(([k]) => k !== 'move' || p.mark).map(([k, [i, text]]) => btn(`${icon(i)}${text}`, `role="menuitem" data-do="${k}"`)).join('')}`; // a planned point was surveyed, so it stays where it is
+  m.hidden = false; m.style.left = `${Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, x - m.offsetWidth / 2))}px`; m.style.top = `${Math.max(8, y + 14 + m.offsetHeight > innerHeight - 8 ? y - 14 - m.offsetHeight : y + 14)}px`;
+}
+function shutMenu() { menuFor = null; $('menu').hidden = true; }
+
+let hold = 0, held1 = false;       // a finger that rests on a point; held1: it did, so lifting it is no tap
+function startHold(find, x, y) { clearTimeout(hold); held1 = false; hold = setTimeout(() => { const p = find(); if (!p) return; held1 = true; navigator.vibrate?.(12); openMenu(p, x, y); }, 480); }
+const endHold = () => clearTimeout(hold);
+
 async function share(what, instead) { // the phone's own share menu; without one, instead() is done
   if (!navigator.share || what.files && !navigator.canShare?.(what)) return instead();
   try { await navigator.share(what); } catch (e) { if (e.name !== 'AbortError') instead(); }
 }
-function shareMark(p) {
-  const place = latLon(p.at, 7), text = [p.name, `${place}${p.mark.acc === undefined ? '' : ` (±${p.mark.acc.toFixed(0)} m)`}`, p.mark.note, `https://maps.google.com/?q=${place.replace(' ', '')}`].filter(Boolean).join('\n');
-  share({ text }, () => copy(text, $('mshare')));
+function sharePoint(p) {
+  const place = latLon(p.at, p.eh === undefined ? 7 : 9), text = [p.name, `${place}${p.mark?.acc === undefined ? '' : ` (±${p.mark.acc.toFixed(0)} m)`}`, p.eh !== undefined && `EH ${p.eh.toFixed(3)} m`, noteOf(p), `https://maps.google.com/?q=${place.replace(' ', '')}`].filter(Boolean).join('\n');
+  share({ text }, () => { copy(text, document.createElement('button')); news('Copied. Paste it into a message.'); });
 }
 function shareMarks() { // a table that UAV Planner, UAV Field, QGIS and Excel can open. The phone's height is not called EH alone, or it would be read as a measured one
-  const day = t => new Date(t).toLocaleString('sv-SE').slice(0, 16), rows = points.filter(p => p.mark).sort((a, b) => a.mark.time - b.mark.time).map(p => { const [lon, lat] = proj.toLonLat(...p.at), m = p.mark; return [p.name, lat.toFixed(7), lon.toFixed(7), day(m.time), m.acc === undefined ? 'map' : 'phone GPS', m.acc?.toFixed(0), Number.isFinite(m.high) ? m.high.toFixed(1) : '', m.note]; });
+  const day = t => new Date(t).toLocaleString('sv-SE').slice(0, 16), rows = points.filter(p => p.mark || p.note).sort((a, b) => (a.mark?.time ?? Infinity) - (b.mark?.time ?? Infinity) || 0).map(p => { const [lon, lat] = proj.toLonLat(...p.at), m = p.mark; return [m ? p.name : `${p.name} (note)`, lat.toFixed(7), lon.toFixed(7), m ? day(m.time) : '', !m ? 'planned point' : m.acc !== undefined ? 'phone GPS' : m.typed ? 'typed' : 'map', m?.acc?.toFixed(0), Number.isFinite(m?.high) ? m.high.toFixed(1) : '', noteOf(p)]; }); // with its own name, a noted point would take the place of the surveyed one where the table is opened
   const file = new File([csvText([['name', 'latitude', 'longitude', 'saved', 'position_from', 'accuracy_m', 'phone_EH_m', 'note'], ...rows])], `marks_${day(Date.now()).slice(0, 10)}.csv`, { type: 'text/csv' });
   share({ files: [file] }, () => { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60e3); news(`${file.name} is in your downloads.`); });
 }
+
+// ---------- the selected thing ----------
+
+let card = false, listTop = 0;     // card: the page of the selected place lies over the tabs. listTop: how far the list was scrolled
+function setCard(on) {
+  if (on === card) return;
+  if (on) listTop = $('scroll').scrollTop;
+  card = on; document.body.classList.toggle('card', on); $('cardhead').hidden = $('p-place').hidden = !on; $('tabs').hidden = $('adder').hidden = on;
+  $('scroll').scrollTop = on ? 0 : listTop;
+}
+page.tab = () => setCard(false);
 
 let sortedFrom = null;
 const bare = () => upright.matches ? !sheet.now : document.body.classList.contains('full'); // the panel is put away
 function show() {
   $('gps').setAttribute('aria-pressed', follow);
   if (me && (!sortedFrom || bearing(me.at, sortedFrom).dist > 30)) { sortedFrom = me.at; points = [...points].sort((a, b) => bearing(me.at, a.at).dist - bearing(me.at, b.at).dist); } // only after walking 30 m, or the list would jump under a finger
-  showHere(); showFlight(); showPlace(); showCalc(); showChip(); showData();
-  if (chosen && bare()) readout(chosen.at); else $('readout').hidden = true; // the panel says the same
+  showHere(); showFlight(); showList(); showPlace(); showCalc(); showChip(); showData();
+  if (chosen && bare() && !moving) readout(chosen.at); else $('readout').hidden = true; // the panel says the same
 }
 const asPlace = p => ({ at: p.at, name: p.name, eh: p.eh, p });
 function choose(what) { // the only way to select something, or to let go of it with null
-  chosen = conv = what; startAt = what && !$('p-fly').hidden ? 'place' : 'me'; // in the Flight tab a tap is the takeoff place
-  if (what && !$('p-here').hidden) openTab('find'); else if (!$('p-find').hidden) $('scroll').scrollTop = 0; // the card is read from its top
+  if (moving) endMove(false);
+  const tool = !card && (!$('p-fly').hidden || !$('p-calc').hidden); // these two work with the place themselves; everywhere else it gets its page
+  chosen = conv = what; startAt = what && tool && !$('p-fly').hidden ? 'place' : 'me'; // in the Flight tab a tap is the takeoff place
+  if (card) $('scroll').scrollTop = 0; setCard(!!what && !tool);
   show(); draw();
 }
 function goTo(what) { // from the list: the map shows it together with me
@@ -245,7 +338,12 @@ function goTo(what) { // from the list: the map shows it together with me
 }
 
 page.tap = (at, near) => {
-  if (chosen && (near ? near === chosen.p : pixels(chosen.at, at) < 22) && (bare() || $('p-here').hidden)) return choose(null); // the same place once more: let go of it
+  if (held1) return show(); // the finger was held: that opened the menu
+  if (moving) { page.moved(); [view.x, view.y] = at; show(); return draw(); }
+  if (chosen && (near ? near === chosen.p : pixels(chosen.at, at) < 22)) { // the same place once more: let go of it, or show its page when only the map knows about it
+    if (card || bare() || !$('p-fly').hidden || !$('p-calc').hidden) return choose(null);
+    setCard(true); return show();
+  }
   choose(near ? asPlace(near) : { at, name: 'Tapped place', rough: true });
 };
 page.turns = true;
@@ -276,6 +374,10 @@ page.paint = u => {
       ctx.closePath(); ctx.fillStyle = '#1a73e8'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * u; ctx.fill(); ctx.stroke();
     }
     spot(me.at, 8, '#1a73e8', '#fff', 3);
+  }
+  if (moving) {
+    const at = [view.x, view.y], [x, y] = scr(at), r = 22 * u; dashed(moving.p.at, at); spot(at, 8, '#d81b7a', '#fff', 3);
+    for (const [w, c] of [[5, '#fff'], [2.5, '#111']]) { ctx.beginPath(); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(x + a * r * 0.55, y + b * r * 0.55); ctx.lineTo(x + a * r * 1.5, y + b * r * 1.5); } ctx.lineWidth = w * u; ctx.strokeStyle = c; ctx.stroke(); }
   }
   showScale();
   $('north').hidden = !view.r; if (view.r) $('north').firstElementChild.style.transform = `rotate(${view.r}rad)`;
@@ -380,8 +482,8 @@ const keep = () => store.set('field:extra', { crs: crsKey(proj), blocks: blocks.
 function usePack(head) {
   clear = (head.clear ?? 30) + (head.margin ?? 0); packed = true; shadeOf = '';
   const extra = [blocks.filter(b => b.file), points.filter(p => p.file || p.mark)];
-  blocks = [...head.blocks.map(b => ({ ...makeBlock(b.name, b.polys, proj), ...b })), ...extra[0]]; points = [...takeoffs().map(s => ({ name: takeoffName(s), at: s.at, start: true })), ...head.points, ...extra[1]]; // the planned takeoff points are places to find, too
-  picked = null; chosen = conv = null; startAt = 'me'; sortedFrom = null;
+  blocks = [...head.blocks.map(b => ({ ...makeBlock(b.name, b.polys, proj), ...b })), ...extra[0]]; points = [...planned([...takeoffs().map(s => ({ name: takeoffName(s), at: s.at, start: true })), ...head.points]), ...extra[1]]; // the planned takeoff points are places to find, too
+  picked = null; if (moving) endMove(false); chosen = conv = null; startAt = 'me'; sortedFrom = null; undo = null;
 }
 const tell = text => say([], text);
 let stored = false;                // the app itself is kept on this phone
@@ -400,7 +502,7 @@ async function take(list) {
     try {
       if (await isPack(f)) {
         const buf = await f.arrayBuffer(), before = proj, head = await openPack(buf);
-        reproject(before); usePack(head); added = true;
+        reproject(before); await bringBack(); usePack(head); added = true;
         await store.set('field:pack', buf).catch(() => problems.push('This phone has no room to keep the package. Free some space and add it again'));
       } else if (/\.tiff?$/i.test(f.name)) problems.push(`${f.name}: open GeoTIFFs in the planner on a computer, then add its field package here`);
       else other.push(f);
@@ -415,6 +517,7 @@ async function take(list) {
   showLayers(); say(problems, '', remarks.map(esc).join('<br>')); show(); if (!added || !me || !inMap(me.at) || !toMe()) fit(r.blocks.length ? r.blocks : null);
 }
 async function wipe() { // the marks stay: they were made here, and each has its own Delete
+  if (moving) endMove(false); await bringBack();
   G = null; GEO = null; photos = null; blocks = []; points = points.filter(p => p.mark); picked = chosen = conv = null; startAt = 'me'; packed = false; problems = []; anchor = null; shadeOf = '';
   await store.set('field:pack', undefined); await store.set('field:extra', undefined);
   say([]); show(); draw();
@@ -423,7 +526,7 @@ async function wipe() { // the marks stay: they were made here, and each has its
 // ---------- events ----------
 
 $('files').addEventListener('change', async e => { const list = [...e.target.files]; e.target.value = ''; await take(list); });
-$('status').addEventListener('click', e => { if (e.target.closest('[data-shut]')) hush(); });
+$('status').addEventListener('click', e => { if (e.target.closest('[data-shut]')) hush(); else if (e.target.closest('[data-undo]') && undo) { const back = undo; undo = null; back(); hush(); show(); draw(); } });
 $('data').addEventListener('click', e => {
   const b = e.target.closest('[data-clear]');
   if (!b) return;
@@ -431,40 +534,23 @@ $('data').addEventListener('click', e => {
   b.dataset.sure = 1; b.textContent = 'Tap again to remove all files'; // there is no undo here, and no second copy in the field
   setTimeout(() => { delete b.dataset.sure; b.textContent = 'Remove'; }, 4000);
 });
-$('plist').addEventListener('click', e => { const b = e.target.closest('tr')?.querySelector('[data-i]'); if (b) goTo(typed || asPlace(points[b.dataset.i])); }); // the whole line can be tapped
 $('q').addEventListener('input', showList); $('q').addEventListener('focus', () => { if (upright.matches) snap(0.88); }); // room above the keyboard
-$('q').addEventListener('keydown', e => { if (e.key !== 'Enter') return; const all = $('plist').querySelectorAll('[data-i]'); if ($('q').value.trim() && all.length === 1) all[0].click(); else $('q').blur(); });
+$('q').addEventListener('keydown', e => { if (e.key !== 'Enter') return; const all = $('plist').querySelectorAll('.front'); if ($('q').value.trim() && all.length === 1) all[0].click(); else $('q').blur(); });
 $('place').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if ('drop' in b.dataset) return choose(null);
   if ('dial' in b.dataset) { dialNorth = !dialNorth; try { localStorage.setItem('uav-dial', dialNorth ? 'north' : ''); } catch { /* private window */ } return show(); }
-  if ('calc' in b.dataset) return openTab('calc');
+  if ('calc' in b.dataset) { openTab('calc'); return show(); }
   if ('off' in b.dataset) startAt = 'place'; else if (b.dataset.fly) picked = blocks[b.dataset.fly]; else return;
   openTab('fly'); show(); draw();
 });
-$('chip').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if ('drop' in b.dataset) return choose(null); openTab('find'); document.body.classList.remove('full'); if (upright.matches && !sheet.now) snap(0.58); show(); });
+$('chip').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if ('drop' in b.dataset) return choose(null); setCard(true); document.body.classList.remove('full'); if (upright.matches && !sheet.now) snap(0.58); show(); });
 $('startat').addEventListener('click', e => { const b = e.target.closest('[data-from]'); if (b) { startAt = b.dataset.from; show(); } }); // the height follows: the phone's own where I stand, the DEM elsewhere
-$('savemark').addEventListener('click', () => { if (chosen && !chosen.p) addMark(chosen.at); });
-$('savehere').addEventListener('click', () => {
-  if (!me) return;
-  const old = (Date.now() - me.time) / 1000, by = chosen?.p && !chosen.p.mark && bearing(me.at, chosen.at).dist < Math.max(15, me.acc) ? { note: `At ${chosen.name}` } : {}, high = phoneEh();
-  addMark(me.at, { time: me.time, acc: me.acc, ...(high === null ? {} : { high }), ...by });
-  if (old > 30) say([`The phone gave this position ${old > 90 ? `${Math.round(old / 60)} minutes` : `${Math.round(old)} seconds`} ago. Delete the mark if you have moved since`]);
-});
-$('mname').addEventListener('input', () => { const p = markOf, name = $('mname').value.replace(/[,;\s"]+/g, ' ').trim(); if (!p || !name) return; p.name = chosen.name = $('cq').value = name; keepMarks(); show(); draw(); }); // a comma would break the shared table
-$('mname').addEventListener('change', () => { if (markOf) $('mname').value = markOf.name; });
-$('mnote').addEventListener('input', () => { if (markOf) { markOf.mark.note = $('mnote').value.trim(); keepMarks(); } });
-for (const id of ['mname', 'mnote']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $(id).blur(); });
-$('mshare').addEventListener('click', () => { if (markOf) shareMark(markOf); });
-$('mdel').addEventListener('click', () => {
-  if (!sure) { $('mdel').textContent = 'Tap again to delete'; sure = setTimeout(calm, 4000); return; }
-  const p = markOf; calm(); points = points.filter(q => q !== p); keepMarks(); choose(null);
-});
+$('cardhead').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) { if (upright.matches && !sheet.now) snap(0.58); } else if ('drop' in b.dataset) choose(null); else if (chosen?.p) { const r = b.getBoundingClientRect(); openMenu(chosen.p, r.right, r.bottom - 10); } });
 $('which').addEventListener('click', e => { const b = e.target.closest('[data-which]'); if (b) { onlyMarks = b.dataset.which === 'marks'; showList(); } });
 $('shareall').addEventListener('click', shareMarks);
 $('cq').addEventListener('focus', () => { untold = !chosen; if (upright.matches) snap(0.88); }); $('cq').addEventListener('input', typeCalc);
 $('cq').addEventListener('keydown', e => { if (e.key !== 'Enter') return; const all = $('hits').hidden ? [] : $('hits').children; if (!chosen && all.length === 1) all[0].click(); else $('cq').blur(); });
-$('hits').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) goTo(asPlace(points[b.dataset.i])); });
+$('hits').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) goTo(asPlace(offered[b.dataset.i])); });
 $('gps').addEventListener('click', () => { // the selected place stays: this only moves the map
   const again = follow && me; wanted = true;
   if (watchId === null) startGps();
@@ -478,6 +564,66 @@ $('block').addEventListener('change', () => { picked = blocks.filter(b => b.h !=
 $('set').addEventListener('toggle', e => { allOpen = e.target.open; }, true);
 $('from').addEventListener('change', () => { if ($('from').value === 'gps') { startAt = 'me'; if (watchId === null) startGps(); } show(); draw(); }); $('own').addEventListener('input', show);
 
+// ---------- the list: swipe a line for Edit and Delete ----------
+
+const ACTS_WIDE = 152;                  // of the two buttons
+let swiped = null, swipe = null;   // swiped: the open line {p, side}. swipe: the finger on the list
+const acts = side => `<div class="acts" style="justify-content:${side < 0 ? 'flex-end' : 'flex-start'}">${btn('Edit', 'data-do="edit"')}${btn('Delete', 'data-do="delete"')}</div>`;
+const slid = x => `--x:${x}px;--k:${x < 0 ? 1 + x / ACTS_WIDE : 1}`; // to the left the numbers fade and the name stays, so it is clear what will be deleted
+function slide(row, x, glide) { row.classList.toggle('glide', !!glide); row.style = x ? slid(x) : ''; }
+function shutSwipe() { if (!swiped) return; const row = $('plist').querySelector('.prow.open'); swiped = null; if (row) { row.classList.remove('open'); slide(row, 0, true); } }
+$('plist').addEventListener('touchstart', e => {
+  endHold(); const row = e.target.closest('.prow'), p = row && listed[row.dataset.i], t = e.touches[0];
+  if (e.touches.length > 1 || !p || e.target.closest('.acts')) { swipe = null; return; }
+  if (swiped && swiped.p !== p) shutSwipe();
+  swipe = points.includes(p) ? { row, p, x: t.clientX, y: t.clientY, from: swiped ? swiped.side * ACTS_WIDE : 0, to: null, last: [] } : null; // a typed position is no point yet
+  if (swipe) startHold(() => swipe && swipe.to === null ? p : null, t.clientX, t.clientY);
+}, { passive: true });
+$('plist').addEventListener('touchmove', e => {
+  if (!swipe) return;
+  const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+  if (Math.hypot(dx, dy) > 9) endHold();
+  if (swipe.to === null) { if (Math.abs(dy) > 9 && Math.abs(dy) >= Math.abs(dx)) { swipe = null; return; } if (Math.abs(dx) < 10 || held1) return; swipe.x = t.clientX; swipe.to = swipe.from; }
+  if (e.cancelable) e.preventDefault();
+  const x = swipe.to = Math.max(-ACTS_WIDE, Math.min(ACTS_WIDE, swipe.from + t.clientX - swipe.x)), side = Math.sign(x);
+  if (side && side !== swipe.side) { swipe.side = side; swipe.row.querySelector('.acts')?.remove(); swipe.row.insertAdjacentHTML('afterbegin', acts(side)); }
+  swipe.last.push([t.clientX, e.timeStamp]); if (swipe.last.length > 5) swipe.last.shift();
+  slide(swipe.row, x);
+}, { passive: false });
+for (const type of ['touchend', 'touchcancel']) $('plist').addEventListener(type, e => {
+  endHold(); const s = swipe; swipe = null;
+  if (held1) { if (e.cancelable) e.preventDefault(); return; }
+  if (!s || s.to === null) return;
+  if (e.cancelable) e.preventDefault(); // no tap
+  const [a, b] = [s.last[0], s.last.at(-1)], v = b[1] > a[1] ? (b[0] - a[0]) / (b[1] - a[1]) : 0, side = Math.sign(s.to), open = side && (Math.abs(v) > 0.3 ? Math.sign(v) === side : Math.abs(s.to) > ACTS_WIDE * 0.4);
+  swiped = open ? { p: s.p, side } : null; s.row.classList.toggle('open', !!open); slide(s.row, open ? side * ACTS_WIDE : 0, true);
+});
+$('plist').addEventListener('click', e => { // the whole line can be tapped
+  const row = e.target.closest('.prow'), p = row && listed[row.dataset.i], act = e.target.closest('[data-do]'); if (!p) return;
+  if (act) { swiped = null; showList(); return ACTS[act.dataset.do][2](p); }
+  if (swiped) return shutSwipe();
+  goTo(p === typed ? typed : asPlace(p));
+});
+$('plist').addEventListener('contextmenu', e => { e.preventDefault(); const p = listed[e.target.closest('.prow')?.dataset.i]; if (e.pointerType === 'mouse' && points.includes(p)) openMenu(p, e.clientX, e.clientY); });
+
+// holding a point on the map
+const pointNear = at => { const p = points.map(p => ({ p, d: pixels(p.at, at) })).sort((a, b) => a.d - b.d)[0]; return p?.d < 24 ? p.p : null; };
+let holdAt = null;
+canvas.addEventListener('pointerdown', e => { shutMenu(); held1 = false; if (moving || e.button || !e.isPrimary) return endHold(); holdAt = [e.clientX, e.clientY]; const at = world(e); startHold(() => pointNear(at), e.clientX, e.clientY); });
+canvas.addEventListener('pointermove', e => { if (holdAt && Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 9) endHold(); });
+for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, endHold);
+canvas.addEventListener('contextmenu', e => { e.preventDefault(); const p = e.pointerType === 'mouse' && !moving && pointNear(world(e)); if (p) openMenu(p, e.clientX, e.clientY); });
+
+$('menu').addEventListener('click', e => { const b = e.target.closest('[data-do]'), p = menuFor; if (!b || !p) return; shutMenu(); ACTS[b.dataset.do][2](p); });
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#menu')) shutMenu(); }, true);
+addEventListener('keydown', e => { if (e.key === 'Escape') shutMenu(); });
+$('rec').addEventListener('click', record);
+$('ffrom').addEventListener('click', e => { const b = e.target.closest('[data-from]'); if (b && draft) { draft.from = b.dataset.from; showForm(); } });
+$('fsave').addEventListener('click', saveForm); $('fcancel').addEventListener('click', shutForm); $('form').addEventListener('close', () => { draft = null; });
+$('fname').addEventListener('focus', () => $('fname').select());
+for (const id of ['fname', 'fnote']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $(id).blur(); });
+$('moveset').addEventListener('click', () => endMove(true)); $('movestop').addEventListener('click', () => endMove(false));
+
 async function keepOffline() { // the first time it is opened from the home screen, the app is stored; after that it needs no network
   const note = text => { $('offline').textContent = text; $('offline').hidden = !text; };
   if (!location.protocol.startsWith('http') || !navigator.serviceWorker) return;
@@ -489,6 +635,7 @@ async function keepOffline() { // the first time it is opened from the home scre
   if (!window.DecompressionStream) return say(['This phone is too old for the app. Update its system and browser']);
   await loadEgm(EGM96);
   try {
+    edits = await store.get('field:edits') || {};
     const buf = await store.get('field:pack'), extra = await store.get('field:extra');
     if (buf) usePack(await openPack(buf));
     if (extra) { const from = crsFrom(extra.crs), go = p => sameCrs(from, proj) ? p : proj.fromLonLat(...from.toLonLat(...p)); if (!buf) proj = from; if (!anchor && extra.blocks[0]) anchor = proj.toLonLat(...extra.blocks[0][1][0][0][0]); blocks.push(...extra.blocks.map(([name, polys, file]) => ({ ...makeBlock(name, polys, from), file }))); points.push(...extra.points.map(p => ({ ...p, at: go(p.at) }))); }

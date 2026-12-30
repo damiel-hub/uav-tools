@@ -74,11 +74,14 @@ After that it opens without a network. Send the `.fieldpack` from the planner to
 ## The phone app
 
 - **Here** is about where you stand: the two heights and your coordinates.
-- **Points** finds things. Tap a point in the list or on the map, tap any other place, or type a name or coordinates in the box. Its card shows the distance, the direction, the heights and the coordinates.
-- **Marks** are places you save yourself: **Save as a mark** on the card of a place, or **Save my position as a mark** under **Here**. They are pink on the map. Give them a name and a note, share one as text with a map link, or share all of them as a CSV file that UAV Planner, UAV Field, QGIS and Excel can open. A mark from the phone keeps its GPS error; it is not a surveyed point. Marks stay on the phone until you delete them, also when you remove the package, but they are lost if the browser data is cleared, so share them at the end of the day.
+- **Points** is the list: search by name, or type coordinates. Swipe a line left or right for **Edit** and **Delete**.
+- **The page of a place** opens when you tap a line, a point or any other place on the map. It has the distance, the compass, the heights and the coordinates. **✕** closes it, lets go of the place, and brings you back to where you were. With **Flight** or **Convert** open, a tap on the map goes to that tab instead; tap the name on the map to see the page.
+- **The pin on the map** saves a mark: the place you tapped, or else where you stand. Give it a name and a note, then **Save** or **Cancel**. Marks are pink.
+- **Hold a point**, on the map or in the list, for **Edit**, **Move**, **Share** and **Delete**. The three dots on its page open the same menu. To move a mark, slide the map under the cross. Points from the package cannot be moved, because they were surveyed. **Undo** is there for a few seconds after you delete or move something. A deleted point of the package comes back when you add the package again.
+- **Share all** is under **Marks** in the list. It makes a CSV file with your marks and notes that UAV Planner, UAV Field, QGIS and Excel can open. A mark from the phone keeps its GPS error; it is not a surveyed point. Marks stay when you remove the package, but they are lost if the browser data is cleared, so share them at the end of the day.
 - **Flight** has the numbers for the controller, from where you stand or from the selected place. Where you stand, the takeoff height comes from the phone; for another place it comes from the DEM. You can choose another source or type the height.
 - **Convert** takes a point name, coordinates in any form, or a tap on the map. It gives the coordinates in the other forms, turns EH into OH and back, and has the numbers for the RTK base station.
-- Only one thing is selected at a time. The **✕** on the map or on the card lets go of it, and the dashed line goes, too. Tapping the same place again does the same.
+- Only one thing is selected at a time. Tapping the same place again lets go of it, too.
 
 ## The map on the phone
 

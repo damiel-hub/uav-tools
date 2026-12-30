@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="style.css">
 <style>
 body{--sheet:58dvh;grid-template:minmax(0,1fr) var(--sheet)/minmax(0,1fr)}
-@media(orientation:portrait){#panel{border-radius:14px 14px 0 0;margin-top:-14px;z-index:2;box-shadow:0 -2px 10px #0003}#mapbox{padding-bottom:14px}#mapbox #gps,#mapbox #readout{bottom:26px}#mapbox #credit{bottom:14px}#big{display:none}body.glide{transition:grid-template-rows .22s ease-out}}
+@media(orientation:portrait){#panel{border-radius:14px 14px 0 0;margin-top:-14px;z-index:2;box-shadow:0 -2px 10px #0003}#mapbox{padding-bottom:14px}#mapbox #gps,#mapbox #rec,#mapbox #readout{bottom:26px}#mapbox #credit{bottom:14px}#big{display:none}body.glide{transition:grid-template-rows .22s ease-out}}
 @media(prefers-reduced-motion:reduce){body.glide{transition:none}}
 #grip{display:block;width:100%;min-height:24px;height:24px;padding:0;border:0;border-radius:0;background:var(--bg);flex:none;touch-action:none}#grip::before{content:"";display:block;width:42px;height:5px;border-radius:3px;background:#a9afb6;margin:0 auto}header{touch-action:none;flex:none}
 header>div{position:relative;flex:none}header #files{inset:0;width:100%;height:100%;min-height:0;padding:0;cursor:pointer;z-index:1} /* lies over the button, so a tap goes straight to it */
@@ -25,11 +25,15 @@ header nav{flex:1}nav button{min-height:50px;padding:6px 8px}
 #scroll{padding:12px 12px 26px}#scroll section{gap:12px}
 #offline{font-size:14px;padding:9px 16px;background:#fff8e1}
 #mapbox .ib,.ib{width:46px;height:46px;min-width:46px;min-height:46px}
-#gps{position:absolute;right:10px;bottom:12px;border-radius:50%}#mapbox #gps{width:58px;height:58px;min-width:58px;background:var(--act);color:#fff;border-color:var(--act);box-shadow:0 2px 8px #0005}#gps .i{width:27px;height:27px}#mapbox #gps[aria-pressed=false]{background:#fff;color:var(--act)}
-#mapbox #readout{max-width:calc(100% - 88px)}#readout .oh{display:none}
+#gps{position:absolute;right:10px;bottom:12px;border-radius:50%}#mapbox #gps{width:58px;height:58px;min-width:58px;background:var(--act);color:#fff;border-color:var(--act);box-shadow:0 2px 8px #0005}#rec{position:absolute;right:78px;bottom:12px}#mapbox #rec{width:58px;height:58px;min-width:58px;border-radius:50%;color:#d81b7a;box-shadow:0 2px 8px #0005}#rec .i{width:29px;height:29px}#gps .i{width:27px;height:27px}#mapbox #gps[aria-pressed=false]{background:#fff;color:var(--act)}
+#mapbox #readout{max-width:calc(100% - 156px)}#readout .oh{display:none}
 #chip{position:absolute;left:10px;top:calc(10px + env(safe-area-inset-top));max-width:calc(100% - 76px);padding:5px 11px;border-radius:9px;font-size:14px;line-height:1.4}
 #chip .sel{display:flex;align-items:center;margin:-5px -11px 0 0}#mapbox #chip button{border:0;background:none;min-height:44px;padding:0}#chip [data-open]{display:flex;gap:6px;font-size:17px;font-weight:700;white-space:nowrap}#chip [data-open] span:first-child{overflow:hidden;text-overflow:ellipsis}#chip [data-open] span+span{flex:none}#mapbox #chip [data-drop]{flex:none;width:44px;min-width:44px}
-.head [data-drop]{flex:none;width:44px;min-width:44px;padding:0;margin:-6px -8px -6px 0;border:0;background:none}
+#cardhead{flex:1;display:flex;align-items:center;gap:6px;min-height:50px;padding-left:12px}#cardhead h2{flex:1;font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cardhead button{flex:none;width:46px;min-width:46px;padding:0;border:0;background:none}#cardhead span{white-space:nowrap;font-weight:600}
+body.card #scroll>section:not(#p-place){display:none}
+#movebar{position:absolute;left:10px;top:calc(10px + env(safe-area-inset-top));max-width:calc(100% - 76px);display:grid;gap:8px;padding:10px 12px;border-radius:11px;background:#fffffff2;border:1px solid #b9bec3}#mapbox #movebar .main{background:var(--act);color:#fff}body.moving #rec,body.moving #chip{display:none}
+#menu{position:fixed;z-index:6;min-width:184px;max-width:260px;display:grid;padding:6px;border-radius:12px;background:#fff;border:1px solid #b9bec3;box-shadow:0 4px 20px #0005}#menu strong{padding:6px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#menu button{justify-content:flex-start;gap:12px;min-height:48px;border:0;background:none}#menu button:active{background:var(--field)}#menu [data-do=delete]{color:var(--bad)}
+dialog{width:min(420px,calc(100% - 24px));margin:calc(12px + env(safe-area-inset-top)) auto auto;padding:16px;border:0;border-radius:14px;box-shadow:0 6px 30px #0006;color:var(--ink)}dialog[open]{display:grid;gap:14px}dialog::backdrop{background:#0006}#ftitle{outline:none}#fwhere{font-size:15px}
 .seg{display:grid;grid-template-columns:auto minmax(0,1fr)}.seg button{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.seg button:first-child{border-radius:7px 0 0 7px}.seg button:last-child{border-radius:0 7px 7px 0;border-left:0}.seg button[aria-pressed=true]{background:var(--act);color:#fff;border-color:var(--act);font-weight:700}
 .tiles{grid-template-columns:1fr 1fr}.tiles b{font-size:29px}.tiles b small{font-size:16px}.tiles span{font-size:13.5px}
 .acc{padding:1px 8px;border-radius:99px;font-size:13.5px;white-space:nowrap;font-weight:600;color:var(--k);background:var(--f)}
@@ -38,11 +42,12 @@ header nav{flex:1}nav button{min-height:50px;padding:6px 8px}
 #layers .lay{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--line)}#layers label{flex:1;display:flex;align-items:center;gap:10px;min-height:48px;line-height:1.25}#layers label small{display:block;color:var(--mut)}#layers input{width:22px;height:22px;min-height:0;flex:none;accent-color:var(--act)}#layers .ib{width:40px;min-width:40px;height:42px;min-height:42px;border:0;background:none}#layers p{font-size:13px;padding-top:6px}
 #scale{position:absolute;left:14px;bottom:calc(var(--up) - 14px);display:flex;flex-direction:column-reverse;font-size:13px;font-weight:600;line-height:1.35;color:#111;pointer-events:none;background:rgba(255,255,255,.88);border-radius:6px;padding:1px 7px 5px;margin-left:-4px}#scale i{height:7px;border:solid #111;border-width:0 2px 3px;filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)}
 @media(orientation:portrait){#scale{bottom:var(--up)}}
-#credit{position:absolute;right:76px;bottom:0;font-size:11px;line-height:1.5;padding:0 5px;background:#fffc;border-radius:4px;pointer-events:none}
+#credit{position:absolute;right:144px;bottom:0;font-size:11px;line-height:1.5;padding:0 5px;background:#fffc;border-radius:4px;pointer-events:none}
 .box input,.box select{background:var(--bg)}#block{font-size:18px;font-weight:700}
 summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;color:var(--act)}summary::before{content:"";width:8px;height:8px;border:solid var(--act);border-width:0 2px 2px 0;transform:rotate(-45deg);flex:none}details[open]>summary::before{transform:rotate(45deg)}
 #way{display:flex;align-items:center;gap:14px}#way .big{flex:1;white-space:nowrap}#way .dial{width:86px;min-height:96px;flex:none;flex-direction:column;border:0;background:none;padding:0;font-size:13px;line-height:1.3;color:var(--act)}#dial{width:72px;height:72px;pointer-events:none}
-#plist td{padding:3px 5px}#plist td button{min-height:42px;min-width:58px;justify-content:flex-start;text-align:left}
+.prow{position:relative;overflow:hidden;border-top:1px solid var(--line)}.prow .front{position:relative;width:100%;min-height:50px;display:grid;grid-template-columns:minmax(0,1fr) auto 5.2em;gap:10px;justify-content:stretch;text-align:right;padding:4px 2px;border:0;border-radius:0;background:var(--bg);touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.prow .front{transform:translateX(var(--x,0px))}.front b{transform:translateX(max(0px,-1*var(--x,0px)));text-align:left;color:var(--act);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.front small{display:block;font-size:13.5px;font-weight:400;color:var(--mut);overflow:hidden;text-overflow:ellipsis}.front span{opacity:var(--k,1)}.prow.glide *{transition:transform .18s ease-out,opacity .18s}.prow.on .front{background:#e8f0fa}
+.acts{position:absolute;inset:0;display:flex}.acts button{width:76px;padding:0;border:0;border-radius:0;color:#fff;background:#565b61}.acts [data-do=delete]{background:var(--bad)}
 @media(orientation:landscape){body{grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(0,1fr)}#grip{display:none}body.full{grid-template:minmax(0,1fr)/minmax(0,1fr)}body.full #panel{display:none}}
 </style>
 </head>
@@ -60,43 +65,39 @@ summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;c
   <div id="credit" hidden></div>
   <div id="scale" hidden></div>
   <button id="readout" type="button" hidden></button>
+  <button id="rec" class="ib" type="button" data-icon="pin" aria-label="Save a mark: the place you tapped, or where you stand"></button>
+  <div id="movebar" hidden><strong id="movename"></strong><div class="row"><button id="movestop" type="button">Cancel</button><button id="moveset" class="main" type="button">Set here</button></div></div>
   <button id="gps" class="ib" type="button" data-icon="me" aria-label="My location" aria-pressed="false"></button>
 </div>
 <div id="panel">
   <button id="grip" type="button" aria-label="Make the panel smaller or larger"></button>
   <header>
-    <nav role="tablist">
+    <div id="cardhead" hidden></div>
+    <nav id="tabs" role="tablist">
       <button id="t-here" role="tab" type="button" aria-controls="p-here" aria-selected="true">Here</button>
       <button id="t-find" role="tab" type="button" aria-controls="p-find" aria-selected="false">Points</button>
       <button id="t-fly" role="tab" type="button" aria-controls="p-fly" aria-selected="false">Flight</button>
       <button id="t-calc" role="tab" type="button" aria-controls="p-calc" aria-selected="false">Convert</button>
     </nav>
-    <div><input id="files" type="file" multiple><label class="btn ib" for="files" data-icon="plus" aria-label="Add files" title="Add files"></label></div>
+    <div id="adder"><input id="files" type="file" multiple><label class="btn ib" for="files" data-icon="plus" aria-label="Add files" title="Add files"></label></div>
   </header>
   <p id="offline" hidden></p>
   <div id="scroll">
     <section id="p-here" role="tabpanel" aria-labelledby="t-here">
       <div id="start" class="box" hidden><h2>Add the field package</h2><p>The .fieldpack file that the planner made. After that everything works without a network.</p><label class="btn main" for="files">Add files</label></div>
-      <button id="savehere" type="button" hidden>Save my position as a mark</button>
       <div id="here" class="box"></div>
       <div id="data" class="sub mut" hidden></div>
     </section>
     <section id="p-find" role="tabpanel" aria-labelledby="t-find" hidden>
-      <button id="savemark" class="main" type="button" hidden>Save as a mark</button>
-      <div id="place" class="box" hidden></div>
-      <div id="mark" class="box" hidden>
-        <label class="f">Name of the mark<input id="mname" maxlength="60" autocomplete="off" enterkeyhint="done"></label>
-        <label class="f">Note<input id="mnote" maxlength="200" autocomplete="off" enterkeyhint="done"></label>
-        <div class="row"><button id="mshare" type="button">Share</button><button id="mdel" type="button" class="push">Delete</button></div>
-      </div>
       <div id="list" class="box">
         <input id="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Name or coordinates" aria-label="Find a point by its name, or a place by its coordinates">
         <div id="which" class="seg" role="group" aria-label="Points to show" hidden><button type="button" data-which="all" aria-pressed="true">All points</button><button type="button" data-which="marks" aria-pressed="false">Marks</button></div>
-        <table id="plist"></table>
+        <div id="plist" role="list"></div>
         <p id="none" class="mut" hidden></p>
-        <button id="shareall" type="button" hidden>Share all marks</button>
+        <button id="shareall" type="button" hidden>Share all</button>
       </div>
     </section>
+    <section id="p-place" aria-label="Selected place" hidden><div id="place" class="box"></div></section>
     <section id="p-fly" role="tabpanel" aria-labelledby="t-fly" hidden>
       <p id="nofly" class="box"></p>
       <div id="rc" class="box" hidden>
@@ -129,6 +130,15 @@ summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:9px;c
     </section>
   </div>
 </div>
+<div id="menu" role="menu" hidden></div>
+<dialog id="form" aria-labelledby="ftitle">
+  <h2 id="ftitle" tabindex="-1" autofocus></h2>
+  <div id="ffrom" class="seg" role="group" aria-label="Place to save" hidden><button type="button" data-from="me">Where you stand</button><button type="button" data-from="place"></button></div>
+  <p id="fwhere" class="mut"></p>
+  <label class="f">Name<input id="fname" maxlength="60" autocomplete="off" enterkeyhint="done"></label>
+  <label class="f">Note<input id="fnote" maxlength="200" autocomplete="off" enterkeyhint="done"></label>
+  <div class="two"><button id="fcancel" type="button">Cancel</button><button id="fsave" class="main" type="button">Save</button></div>
+</dialog>
 <div id="status" role="status" class="busy">Loading…</div>
 <script src="egm96.js"></script>
 <script src="core.js"></script>
