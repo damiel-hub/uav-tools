@@ -316,7 +316,6 @@ function moreOverlap(r) { // the side overlap that brings nine tenths of a block
   for (let side = 82; side <= 90 && !(r.advice?.share >= FEW); side += 2) if (side > r.side) try { const q = addMission(plan({ ...r.block, side }, opts), opts), share = shareOn(r.block, r.by.map(x => x === r ? q : x)); if (!q.near && share > (r.advice?.share ?? r.share)) r.advice = { side, share, trip: q.trip }; } catch { /* not at this height */ }
   return r.advice;
 }
-const PARTS = [['take', 'Photos', [2]], ['go', 'Way', [1, 3]], ['up', 'Takeoff, landing', [0, 4]]]; // the pieces of the battery bar: colour, name, and which of trip.parts they stand for
 function closest(r) { // from the flight lines to the nearest ground or wall, up to 100 m. Worked out when it is asked for
   if (r.apart !== undefined) return r.apart;
   let best = 100; const P = r.route.pts;

@@ -67,6 +67,7 @@ function routeOf(r, o) { // the flight lines of a planned block
 
 // ---------- time and battery ----------
 
+const PARTS = [['take', 'Photos', [2]], ['go', 'Way', [1, 3]], ['up', 'Takeoff, landing', [0, 4]]]; // the pieces of the battery bar: colour, name, and which of trip.parts they stand for
 const HOME_SPEED = 10; // flying home, m/s: careful, because the drone slows down by itself in wind and near obstacles
 function tripOf(r, o) { // seconds for everything between takeoff and landing, and how much of a battery that is
   const d = DRONES[o.drone], w = r.route, T = r.block.takeoff, home = r.home && !r.home.error ? r.home : null, alt = home ? home.alt : r.above, up = home ? Math.max(home.climb, alt) : r.above;

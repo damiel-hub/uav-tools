@@ -14,6 +14,7 @@ const ICONS = { // drawn on 24 x 24
   ahead: '<path d="M12 9.5l4.6 11.2L12 18l-4.6 2.7z"/><path d="M5 8.5a8.6 8.6 0 0 1 14 0"/><path d="M12 2.4v2"/>',
   me: '<path d="M20.5 3.5L3.5 10.6l7 2.9 2.9 7z"/>', wide: '<path d="M7 14l5 5 5-5M7 10l5-5 5 5"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
   sat: '<g transform="rotate(-45 12 10.5)"><rect x="9.6" y="7" width="4.8" height="7" rx="1"/><path d="M1.6 7.8h5.6v5.4H1.6zM16.8 7.8h5.6v5.4h-5.6zM4.4 7.8v5.4M19.6 7.8v5.4M7.2 10.5h2.4M14.4 10.5h2.4"/></g><path d="M15.5 18.6a4 4 0 0 0 3.6-3.6M16 22a7.4 7.4 0 0 0 6.6-6.6"/>', shape: '<path d="M6 7.5L17.5 5.5l1.5 12L7 18.5z"/><g fill="currentColor"><circle cx="6" cy="7.5" r="1.8"/><circle cx="17.5" cy="5.5" r="1.8"/><circle cx="19" cy="17.5" r="1.8"/><circle cx="7" cy="18.5" r="1.8"/></g>',
+  back: '<path d="M8.5 5L4 9.5 8.5 14"/><path d="M4 9.5h10a5.5 5.5 0 0 1 0 11h-3"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6h.01" stroke-width="2.4"/>',
   pin: '<path d="M12 21.5s-6.8-6.4-6.8-11.7a6.8 6.8 0 0 1 13.6 0c0 5.3-6.8 11.7-6.8 11.7z"/><path d="M12 6.8v6M9 9.8h6"/>', edit: '<path d="M4 20l1-4.2L16.3 4.5l3.2 3.2L8.2 19z"/><path d="M14 6.8l3.2 3.2"/>', trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10.3 10.5v5.5M13.7 10.5v5.5"/>',
   share: '<circle cx="6" cy="12" r="2.5"/><circle cx="17.5" cy="5.5" r="2.5"/><circle cx="17.5" cy="18.5" r="2.5"/><path d="M8.2 10.8l7.1-4M8.2 13.2l7.1 4"/>', move: '<path d="M12 3v18M3 12h18M9.5 5.5L12 3l2.5 2.5M9.5 18.5L12 21l2.5-2.5M5.5 9.5L3 12l2.5 2.5M18.5 9.5L21 12l-2.5 2.5"/>',

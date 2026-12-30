@@ -7,6 +7,7 @@ let zones = {};                    // what was changed here on the blocks of the
 let rows = [], checks = [], shown = null; // for the 3D view: every block with its flight, and no mission files
 const STANDARD = { drone: 'm3e', side: '80', front: '80', gsd: '5', air: '', heights: 'asl' };
 function readOpts(o) { const f = { ...STANDARD, ...o }; return { ...f, side: +f.side, front: +f.front, gsd: +f.gsd, clear, air: +f.air || DRONES[f.drone].air }; }
+const optsOf = b => b.clear === undefined ? opts : { ...opts, clear: b.clear }; // a block can have a safe distance of its own
 const canPlan = () => !!opts && !!G;
 
 // ---------- flights ----------
@@ -15,11 +16,11 @@ const flights = new WeakMap();
 function known(b) { const f = flights.get(b); return f?.G === G ? f : null; }
 function flightOf(b) { // lines, time and battery of a block; throws when it cannot be flown at all
   let f = known(b);
-  if (!f) { f = { G }; try { f.r = addMission(plan(b, opts), opts); } catch (e) { f.why = e.message; } flights.set(b, f); }
+  if (!f) { f = { G }; try { f.r = addMission(plan(b, optsOf(b)), optsOf(b)); } catch (e) { f.why = e.message; } flights.set(b, f); }
   if (f.why) throw new Error(f.why);
   return f.r;
 }
-const PLANNED = ['h', 'target', 'above', 'gsd', 'drone', 'side', 'heights', 'ok', 'kept', 'told', 'height', 'front', 'speed', 'dir']; // what the Flight tab needs, the same as in a package
+const PLANNED = ['h', 'target', 'above', 'gsd', 'drone', 'side', 'heights', 'ok', 'kept', 'told', 'height', 'front', 'speed', 'dir', 'clear']; // what the Flight tab needs, the same as in a package
 function settle(b) { // works out the height of a block that has none yet
   const r = flightOf(b);
   if (b.height === undefined) b.kept = r.h + r.n;
@@ -76,7 +77,7 @@ function flyBlock(b) { picked = b; zone = null; openTab('fly'); show(); fit([b])
 
 // ---------- height, overlap, speed ----------
 
-const DIALS = { height: ['Flight height', 'EH, m', 1, r => (r.h + r.n).toFixed(1), () => [-400, 9000]], side: ['Side overlap', '%', 5, r => r.side, () => [1, 95]], front: ['Front overlap', '%', 5, r => r.front, () => [1, 95]], speed: ['Speed', 'm/s', 0.5, r => r.speed, () => [1, DRONES[opts.drone].most]], dir: ['Line direction', '°', 5, r => Math.round(r.route.dir), () => [0, 179]] };
+const DIALS = { clear: ['Safe distance', 'from ground and walls, m', 5, () => zone.clear ?? opts.clear, () => [0, 100]], height: ['Flight height', 'EH, m', 1, r => (r.h + r.n).toFixed(1), () => [-400, 9000]], side: ['Side overlap', '%', 5, r => r.side, () => [1, 95]], front: ['Front overlap', '%', 5, r => r.front, () => [1, 95]], speed: ['Speed', 'm/s', 0.5, r => r.speed, () => [1, DRONES[opts.drone].most]], dir: ['Line direction', '°', 5, r => Math.round(r.route.dir), () => [0, 179]] };
 let tuning = null;                 // {old: the block as it was, b: as it is shown now, want: what was changed}
 $('dials').innerHTML = Object.entries(DIALS).map(([k, [name, unit]]) => `<div class="turn"><label for="dial-${k}">${name} <small>${unit}</small></label>${btn(icon('minus'), `data-turn="${k}" data-by="-1" aria-label="Less: ${name}"`)}<input id="dial-${k}" data-dialkey="${k}" type="number" inputmode="decimal" step="any">${btn(icon('plus'), `data-turn="${k}" data-by="1" aria-label="More: ${name}"`)}</div>`).join('');
 function showTune() {
@@ -86,7 +87,8 @@ function showTune() {
 }
 function tune(want) { // shown at once, on the map and in 3D; kept with Save
   tuning ||= { old: zone, b: zone, want: {} }; Object.assign(tuning.want, want);
-  clearTimeout(tuning.timer); tuning.timer = setTimeout(tuneNow, 130); showTune();
+  if ('clear' in want) tuning.want.kept = tuning.want.told = undefined; // it decides what is suggested, so a height that was not set by hand follows it
+  tuning.timer ||= setTimeout(tuneNow, 130); showTune(); // also while the finger still moves
 }
 function tuneNow() {
   clearTimeout(tuning.timer); tuning.timer = 0;
@@ -106,12 +108,24 @@ function endTune(save) {
 }
 $('dials').addEventListener('click', e => {
   const t = e.target.closest('[data-turn]'); if (!t) return;
-  const k = t.dataset.turn, d = DIALS[k], [lo, hi] = d[4](), v = Number($(`dial-${k}`).value) + t.dataset.by * d[2];
-  document.activeElement?.blur(); tune({ [k]: k === 'dir' ? (v + 180) % 180 : +Math.max(lo, Math.min(hi, v)).toFixed(1) });
+  const k = t.dataset.turn, d = DIALS[k], v = Number($(`dial-${k}`).value) + t.dataset.by * d[2];
+  document.activeElement?.blur(); tune({ [k]: dialValue(k, v) });
 });
+const dialValue = (k, v) => { const [lo, hi] = DIALS[k][4](); return k === 'dir' ? (v % 180 + 180) % 180 : +Math.max(lo, Math.min(hi, v)).toFixed(1); };
+let pullOn = null;                 // a finger that slides over a number: {k, box, x, y, v, on}
+$('dials').addEventListener('pointerdown', e => { const k = e.target.dataset.dialkey; pullOn = k && !e.button && e.isPrimary && e.target.value !== '' ? { k, box: e.target, x: e.clientX, y: e.clientY, v: +e.target.value, on: false } : null; });
+$('dials').addEventListener('pointermove', e => {
+  const p = pullOn; if (!p) return;
+  const dx = e.clientX - p.x;
+  if (!p.on) { if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(e.clientY - p.y)) return; p.on = true; p.x = e.clientX; p.box.setPointerCapture(e.pointerId); p.box.blur(); p.box.classList.add('pulled'); }
+  const n = Math.trunc((e.clientX - p.x) / 9), v = dialValue(p.k, p.v + (n + Math.sign(n) * Math.max(0, Math.abs(n) - 12)) * (p.k === 'speed' ? 0.5 : 1)); // far out it goes twice as fast
+  const r = p.box.getBoundingClientRect(), b = $('bubble'); b.hidden = false; b.textContent = v; b.style.left = `${Math.max(60, Math.min(innerWidth - 60, r.left + r.width / 2))}px`; b.style.top = `${r.top - 12}px`; // above the finger, which hides the number
+  if (v !== p.last && v !== p.v || p.last !== undefined && v !== p.last) { p.last = v; tune({ [p.k]: v }); }
+});
+for (const type of ['pointerup', 'pointercancel']) $('dials').addEventListener(type, () => { if (pullOn?.on) { pullOn.box.classList.remove('pulled'); $('bubble').hidden = true; } pullOn = null; });
 $('dials').addEventListener('change', e => { const k = e.target.dataset.dialkey, v = Number(e.target.value); if (!k) return; const [lo, hi] = DIALS[k][4](); if (e.target.value.trim() === '' || !(v >= lo && v <= hi)) return showTune(); tune({ [k]: v }); });
 $('dials').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
-$('tuneauto').addEventListener('click', () => tune({ height: undefined, kept: undefined, told: undefined, side: opts.side, front: undefined, speed: undefined, dir: undefined }));
+$('tuneauto').addEventListener('click', () => tune({ clear: undefined, height: undefined, kept: undefined, told: undefined, side: opts.side, front: undefined, speed: undefined, dir: undefined }));
 $('tunesave').addEventListener('click', () => endTune(true)); $('tunestop').addEventListener('click', () => endTune(false));
 
 // ---------- changing an outline ----------
@@ -207,19 +221,39 @@ async function deliver(file, hint) { // the share menu where it takes such a fil
 }
 const kmlOf = b => new File([toKml(b.name, [{ ...b, h: b.h ?? 0 }])], `${routeName(b.name)}.kml`, { type: 'application/vnd.google-earth.kml+xml' });
 const shareZone = b => deliver(kmlOf(b), '');
+let trip = null;                   // the flight from the takeoff point of the Flight tab: {b, at, G, r or why}. Worked out again for another block, or 10 m further on
+function showFuel() {
+  const f = flightNow; if (!f || !canPlan()) return put($('fuel'), '');
+  if (trip?.b !== f.b || trip.G !== G || span(trip.at, f.at) > 10) {
+    const t = trip = { b: f.b, at: [...f.at], G };
+    setTimeout(() => { if (trip !== t) return; try { t.r = flightFrom(t.b, t.at); } catch (e) { t.why = e.message; } show(); }, 50);
+  }
+  if (!trip.r) return put($('fuel'), trip.why ? `<p class="bad">${esc(trip.why)}</p>` : '<p class="mut">Working out the battery…</p>');
+  const r = trip.r; if (r.home && !r.home.error) { homeNow(r, f); }
+  put($('fuel'), fuelBar(r));
+}
+function flightFrom(b, at) { const o = optsOf(b), r = addMission(plan({ ...b, takeoff: [...at] }, o), o); if (r.home.error) throw new Error(r.home.error); return r; }
+function homeNow(r, { at, P, c }) { const n = geoidAt(...at) ?? 0; Object.assign(r.home, { z: P - n, n, alt: c.alt, offset: c.offset, need: c.need, climb: c.climb }); r.trip = tripOf(r, optsOf(r.block)); } // with the numbers that are on the screen
+function fuelBar({ trip: t, route }) { // the same bar as in the planner
+  const near = Number.isFinite(t.flights), many = t.flights > 1, left = opts.air * t.flights - t.minutes, min = v => v.toFixed(1), pieces = PARTS.map(([kind, name, list]) => [kind, name, list.reduce((s, i) => s + t.parts[i][1], 0) * (many && kind !== 'take' ? t.flights : 1) / 60]);
+  if (!near) return '<p class="bad">This takeoff point is too far away for one battery.</p>';
+  return `<div class="tiles three">${figure(Math.max(1, Math.round(t.share * 100)), '%', 'Battery', many ? 'no' : '')}${figure(min(t.minutes), 'min', 'In the air')}${figure(route.photos, '', 'Photos')}</div>
+    ${many ? `<p class="bad">Needs ${t.flights} batteries.</p>` : ''}
+    <div class="meter" aria-hidden="true">${pieces.map(([kind, , v]) => `<i class="${kind}" style="flex:${v.toFixed(3)}"></i>`).join('')}<i class="left" style="flex:${Math.max(0, left).toFixed(3)}"></i></div>
+    <ul class="legend">${pieces.map(([kind, name, v]) => `<li class="${kind}">${name} <b>${min(v)}</b></li>`).join('')}<li class="left">Left <b>${min(left)}</b> min</li></ul>`;
+}
 async function missionNow() { // the mission file with exactly the numbers that are on the screen
   if (!flightNow) return;
-  const { b, at, P, c, from } = flightNow, card = 'Copy it to the microSD card of the controller, then in Pilot 2: Flight Route, Import Route.';
+  const flightThen = flightNow, { b, at, from } = flightThen, card = 'Copy it to the microSD card of the controller, then in Pilot 2: Flight Route, Import Route.';
   if (b.drone === 'p4') return deliver(kmlOf(b), 'Put it on the SD card of the controller, in the folder DJI/KML.');
   if (opts.heights === 'alt' && from === 'gps') return say(['In ALT mode the flight is measured from the takeoff point, so an error of the phone would lift or lower all of it. Choose DEM']);
   tell('Making the mission file…'); await new Promise(f => setTimeout(f, 30));
   try {
-    const r = addMission(plan({ ...b, takeoff: [...at] }, opts), opts), n = geoidAt(...at) ?? 0;
+    const r = flightFrom(b, at);
     if (Math.abs(r.h - b.h) > 0.05) throw new Error(`this phone gets another flight height than the planner, ${(r.h - b.h).toFixed(1)} m apart. Make a new package`);
-    if (r.home.error) throw new Error(r.home.error);
-    Object.assign(r.home, { z: P - n, n, alt: c.alt, offset: c.offset, need: c.need, climb: c.climb }); r.trip = tripOf(r, opts);
+    homeNow(r, flightThen);
     const no = whyNot(r); if (no.length) throw new Error(no.join(', and '));
-    const file = new File([await toKmz(r, opts)], `${routeName(b.name)}.kmz`, { type: 'application/vnd.google-earth.kmz' });
+    const file = new File([await toKmz(r, optsOf(b))], `${routeName(b.name)}.kmz`, { type: 'application/vnd.google-earth.kmz' });
     hush(); await deliver(file, card);
   } catch (e) { say([`Not written. ${b.name}: ${e.message}`]); }
 }

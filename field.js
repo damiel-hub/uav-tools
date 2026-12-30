@@ -128,7 +128,7 @@ function showFlight() {
   if (P === null || P === undefined) return bad(source === 'gps' ? 'This phone gives no height yet. Wait in an open place, or choose DEM.' : there ? 'No terrain here. Take off from another place.' : 'No terrain here. Choose GPS.');
   let way;
   try { way = highestBetween(b.polys.map(q => q[0]), p.at); } catch (e) { return bad(`${b.name}: ${e.message}`); }
-  const top = way.z + (geoidAt(...way.at) ?? 0), c = controller(b.h + nb, b.target + nb, P, top, clear, b.set?.rth), asl = aslAt(...middle(b), b.h);
+  const top = way.z + (geoidAt(...way.at) ?? 0), c = controller(b.h + nb, b.target + nb, P, top, b.clear ?? clear, b.set?.rth), asl = aslAt(...middle(b), b.h);
   c.climb = Math.max(c.climb, c.need); // an altitude that was set by hand in the planner may be too low from here
   if (c.alt <= 0) return bad(`${b.name} is flown at ${(b.h + nb).toFixed(1)} m, below this takeoff point.`);
   const p4 = b.drone === 'p4';
@@ -158,7 +158,7 @@ function showPlace() { // the page of what is selected
   put($('place'), `<h2>${esc(name)}</h2>${note ? `<p class="bad">${esc(note)}</p>` : ''}${own ? `<p>${esc(own)}</p>` : ''}
     ${b ? `<div id="way"><div class="big">${distText(b.dist)}</div><div><strong>${b.text}</strong> ${b.deg.toFixed(0)}°</div>${dial()}</div>${b.dist < me.acc ? '<p><strong>Look around for it now.</strong> You are within the GPS error.</p>' : ''}` : ''}
     ${four(at, demEh(at), eh ?? p?.mark?.high ?? null, eh === undefined ? 'GPS' : 'GNSS', eh === undefined ? 1 : 3)}
-    <p class="mut">${esc(`${inside.length ? `In ${inside.map(b => b.name).join(', ')}` : 'Outside every block'}${p?.mark ? `. ${markText(p)}` : ''}${p?.from ? `. EH from the column “${p.from}”` : ''}`)}</p>
+    <p class="mut">${esc(`${inside.length ? `In ${inside.map(b => b.name).join(', ')}` : 'Outside every block'}${p?.mark ? `. ${markText(p)}` : ''}${p?.home ? `. Moved here, ${distText(bearing(proj.fromLonLat(...p.home.lonlat), at).dist)} from its place` : ''}${p?.from ? `. EH from the column “${p.from}”` : ''}`)}</p>
     ${coords(at, !rough && !p?.mark || eh !== undefined)}
     ${flyable().length ? `<div class="row">${btn('Take off here', 'data-off')}${inside.map(b => b.h === undefined || b === picked ? '' : btn(`Fly ${esc(b.name)}`, `data-fly="${blocks.indexOf(b)}"`)).join('')}</div>` : ''}`);
   turnDial();
@@ -174,9 +174,9 @@ function lines(el, list, tell) { // the lines of a list; tell: item → [name, n
 let onlyMarks = false;             // the list shows my marks only
 let typed = null;                  // the place that the coordinates in the search box stand for
 function showList() {
-  const q = $('q').value.trim(), mine = points.filter(p => p.mark || p.note), found = (onlyMarks &&= !!mine.length, onlyMarks ? mine : points).filter(p => p.name.toLowerCase().includes(q.toLowerCase()));
+  const q = $('q').value.trim(), mine = points.filter(p => p.mark || p.note || p.home), found = (onlyMarks &&= !!mine.length, onlyMarks ? mine : points).filter(p => p.name.toLowerCase().includes(q.toLowerCase()));
   $('which').hidden = !mine.length; $('shareall').hidden = !onlyMarks;
-  for (const b of $('which').children) { b.setAttribute('aria-pressed', (b.dataset.which === 'marks') === onlyMarks); if (b.dataset.which === 'marks') b.textContent = `${mine.some(p => !p.mark) ? 'Marks, notes' : 'Marks'} (${mine.length})`; }
+  for (const b of $('which').children) { b.setAttribute('aria-pressed', (b.dataset.which === 'marks') === onlyMarks); if (b.dataset.which === 'marks') b.textContent = `${mine.some(p => !p.mark) ? 'Marks, changes' : 'Marks'} (${mine.length})`; }
   typed = q && !found.length ? typedPlace(q) : null; if (typed) typed.name = 'Typed position';
   const list = typed ? [typed] : found, where = at => esc(blocks.filter(b => contains(b, at)).map(b => b.name).join(', ') || 'none');
   $('plist').hidden = !list.length; $('none').hidden = !!list.length;
@@ -223,9 +223,24 @@ const full = () => say(['This phone has no room to keep the change. Share your m
 const keepEdits = () => store.set('field:edits', edits).catch(full);
 const keepMarks = () => store.set('field:marks', points.filter(p => p.mark).map(p => ({ name: p.name, lonlat: proj.toLonLat(...p.at), ...(p.eh === undefined ? {} : { eh: p.eh }), mark: p.mark }))).catch(full);
 function keepPoint(p, change) { if (p.polys) keepZone(p, change); else if (p.mark) keepMarks(); else if (p.file) keep(); else { edits[p.id] = { ...edits[p.id], ...change }; keepEdits(); } }
+const spotKey = lonlat => lonlat.map(v => v.toFixed(7)).join();
+const homeOfPoint = p => ({ lonlat: proj.toLonLat(...p.at), eh: p.eh, from: p.from }); // where a point was before it was moved, with its measured height
+function relocate(p, to) { // a planned takeoff point takes its blocks along
+  const was = p.at; Object.assign(p, to);
+  if (p.start) for (const b of blocks) if (b.takeoff && b.takeoff[0] === was[0] && b.takeoff[1] === was[1]) swapBlock(b, { ...b, takeoff: [...p.at] });
+}
+function putPoint(p, to) { // moves a point, and keeps that
+  relocate(p, to); sortedFrom = null; if (chosen?.p === p) chosen = asPlace(p);
+  keepPoint(p, { place: p.home && { lonlat: proj.toLonLat(...p.at), was: spotKey(p.home.lonlat) } });
+}
+function goHome(p) { // back to the place it had in the package or file
+  const old = { at: p.at, eh: p.eh, from: p.from, home: p.home };
+  putPoint(p, { at: proj.fromLonLat(...p.home.lonlat), eh: p.home.eh, from: p.home.from, home: undefined });
+  undo = () => putPoint(p, old); undoable(`${p.name} is back in its place.`); fitBox(grow([...p.at, ...p.at], 80)); show(); draw();
+}
 function planned(list) { // the points of a package, with what was changed here
   const times = {};
-  for (const p of list) { const n = times[p.name] = (times[p.name] || 0) + 1; p.id = n > 1 ? `${p.name}#${n}` : p.name; const e = edits[p.id]; if (e?.name) p.name = e.name; if (e?.note) p.note = e.note; }
+  for (const p of list) { const n = times[p.name] = (times[p.name] || 0) + 1; p.id = n > 1 ? `${p.name}#${n}` : p.name; const e = edits[p.id]; if (e?.name) p.name = e.name; if (e?.note) p.note = e.note; if (e?.place?.was === spotKey(proj.toLonLat(...p.at))) { p.home = homeOfPoint(p); relocate(p, { at: proj.fromLonLat(...e.place.lonlat), eh: undefined, from: undefined }); } }
   return list.filter(p => !edits[p.id]?.gone);
 }
 const bringBack = () => { for (const e of Object.values(edits)) delete e.gone; for (const z of Object.values(zones)) delete z.gone; undo = null; keepZones(); return keepEdits(); }; // with a package that is added again, deleted points are there again
@@ -275,7 +290,7 @@ function remove(p) {
   keepPoint(p, { gone: true }); undo = () => { if (b) { blocks = blocks.toSpliced(i, 0, p); if (scene.on) refreshRows(); } else { points = [p, ...points]; sortedFrom = null; } keepPoint(p, { gone: false }); };
   undoable(`${p.name} deleted.`); show(); draw();
 }
-let moving = null;                 // the mark that is being moved: {p, sheet}. The map slides under a cross that stays in the middle
+let moving = null;                 // the point that is being moved: {p, sheet}. The map slides under a cross that stays in the middle
 function startMove(p) {
   if (chosen && chosen.p !== p) choose(null);
   moving = { p, sheet: sheet.now }; $('movebar').hidden = false; $('movename').textContent = `Slide the map to move ${p.name}`; document.body.classList.add('moving');
@@ -288,23 +303,22 @@ function crossAt() { // the place under the cross; null in the sky
   const b = canvas.getBoundingClientRect(); return scene.aim({ clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 })?.at || null;
 }
 function endMove(save) {
-  const { p, sheet: was } = moving, at = follow && me ? [...me.at] : crossAt(), old = { at: p.at, mark: p.mark, eh: p.eh }, high = follow && me ? phoneEh() : null;
+  const { p, sheet: was } = moving, at = follow && me ? [...me.at] : crossAt(), old = { at: p.at, mark: p.mark, eh: p.eh, from: p.from, home: p.home }, high = follow && me ? phoneEh() : null;
   moving = null; $('movebar').hidden = true; document.body.classList.remove('moving');
-  const put = to => { Object.assign(p, to); sortedFrom = null; if (chosen?.p === p) { chosen = conv = asPlace(p); } keepMarks(); };
   if (save && at && Math.hypot(at[0] - p.at[0], at[1] - p.at[1]) > 0.01) {
-    put({ at, eh: undefined, mark: { time: Date.now(), note: p.mark.note, ...(follow && me ? { acc: me.acc, ...(high === null ? {} : { high }) } : {}) } }); // no longer where the phone measured it
-    undo = () => put(old); undoable(`${p.name} moved.`);
+    putPoint(p, { at, eh: undefined, from: undefined, ...(p.mark ? { mark: { time: Date.now(), note: p.mark.note, ...(follow && me ? { acc: me.acc, ...(high === null ? {} : { high }) } : {}) } } : { home: p.home || homeOfPoint(p) }) }); // no longer where it was measured, so a measured height does not belong to it any more
+    undo = () => putPoint(p, old); undoable(`${p.name} moved.${old.eh === undefined ? '' : ' Its measured height is gone.'}`);
   }
   if (upright.matches) snap(was);
   show(); draw();
 }
 
-const ACTS = { edit: ['edit', 'Edit', p => openForm({ p })], move: ['move', 'Move', startMove], share: ['share', 'Share', p => sharePoint(p)], delete: ['trash', 'Delete', remove] };
+const ACTS = { edit: ['edit', 'Edit', p => openForm({ p })], move: ['move', 'Move', startMove], back: ['back', 'Back to its place', goHome], share: ['share', 'Share', p => sharePoint(p)], delete: ['trash', 'Delete', remove] };
 const actsOf = p => p.polys ? ZACTS : ACTS;
 let menuFor = null;
 function openMenu(p, x, y) { // everything that can be done with a point: by holding it, or with the three dots on its card
   menuFor = p; const m = $('menu'), all = actsOf(p);
-  m.innerHTML = `<strong>${esc(p.name)}</strong>${Object.entries(all).filter(([k]) => k === 'move' ? p.mark : k !== 'shape' || canPlan()).map(([k, [i, text]]) => btn(`${icon(i)}${text}`, `role="menuitem" data-do="${k}"`)).join('')}`; // a planned point was surveyed, so it stays where it is
+  m.innerHTML = `<strong>${esc(p.name)}</strong>${Object.entries(all).filter(([k]) => k === 'back' ? p.home : k !== 'shape' || canPlan()).map(([k, [i, text]]) => btn(`${icon(i)}${text}`, `role="menuitem" data-do="${k}"`)).join('')}`;
   m.hidden = false; m.style.left = `${Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, x - m.offsetWidth / 2))}px`; m.style.top = `${Math.max(8, y + 14 + m.offsetHeight > innerHeight - 8 ? y - 14 - m.offsetHeight : y + 14)}px`;
 }
 function shutMenu() { menuFor = null; $('menu').hidden = true; }
@@ -322,7 +336,7 @@ function sharePoint(p) {
   share({ text }, () => { copy(text, document.createElement('button')); news('Copied. Paste it into a message.'); });
 }
 function shareMarks() { // a table that UAV Planner, UAV Field, QGIS and Excel can open. The phone's height is not called EH alone, or it would be read as a measured one
-  const day = t => new Date(t).toLocaleString('sv-SE').slice(0, 16), rows = points.filter(p => p.mark || p.note).sort((a, b) => (a.mark?.time ?? Infinity) - (b.mark?.time ?? Infinity) || 0).map(p => { const [lon, lat] = proj.toLonLat(...p.at), m = p.mark; return [m ? p.name : `${p.name} (note)`, lat.toFixed(7), lon.toFixed(7), m ? day(m.time) : '', !m ? 'planned point' : m.acc !== undefined ? 'phone GPS' : m.typed ? 'typed' : 'map', m?.acc?.toFixed(0), Number.isFinite(m?.high) ? m.high.toFixed(1) : '', p.mark && p.eh !== undefined ? p.eh.toFixed(3) : '', noteOf(p)]; }); // with its own name, a noted point would take the place of the surveyed one where the table is opened
+  const day = t => new Date(t).toLocaleString('sv-SE').slice(0, 16), rows = points.filter(p => p.mark || p.note || p.home).sort((a, b) => (a.mark?.time ?? Infinity) - (b.mark?.time ?? Infinity) || 0).map(p => { const [lon, lat] = proj.toLonLat(...p.at), m = p.mark; return [m ? p.name : `${p.name} (${p.home ? 'moved' : 'note'})`, lat.toFixed(7), lon.toFixed(7), m ? day(m.time) : '', !m ? p.home ? 'moved on the phone' : 'planned point' : m.acc !== undefined ? 'phone GPS' : m.typed ? 'typed' : 'map', m?.acc?.toFixed(0), Number.isFinite(m?.high) ? m.high.toFixed(1) : '', p.mark && p.eh !== undefined ? p.eh.toFixed(3) : '', noteOf(p)]; }); // with its own name, a noted point would take the place of the surveyed one where the table is opened
   const file = new File([csvText([['name', 'latitude', 'longitude', 'saved', 'position_from', 'accuracy_m', 'phone_EH_m', 'ellipsoidal_height_m', 'note'], ...rows])], `marks_${day(Date.now()).slice(0, 10)}.csv`, { type: 'text/csv' });
   deliver(file, '');
 }
@@ -345,7 +359,7 @@ function show() {
   $('gps').setAttribute('aria-pressed', follow);
   if (me && (!sortedFrom || bearing(me.at, sortedFrom).dist > 30)) { sortedFrom = me.at; points = [...points].sort((a, b) => bearing(me.at, a.at).dist - bearing(me.at, b.at).dist); } // only after walking 30 m, or the list would jump under a finger
   $('solid').hidden = !canPlan();
-  showHere(); showFlight(); $('kmz').hidden = !flightNow || !canPlan(); $('kmz').textContent = `Save ${flightNow?.b.drone === 'p4' ? 'KML' : 'KMZ'} for the controller`; showList(); showBlocks(); showPlace(); showTune(); showCalc(); showChip(); showData();
+  showHere(); showFlight(); $('kmz').hidden = !flightNow || !canPlan(); $('kmz').textContent = `Save ${flightNow?.b.drone === 'p4' ? 'KML' : 'KMZ'} for the controller`; showFuel(); showList(); showBlocks(); showPlace(); showTune(); showCalc(); showChip(); showData();
   if (chosen && bare() && !moving) readout(chosen.at); else $('readout').hidden = true; // the panel says the same
 }
 const asPlace = p => ({ at: p.at, name: p.name, eh: p.eh, p });
