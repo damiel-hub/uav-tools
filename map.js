@@ -4,6 +4,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`).replace(/(\d) (?=(?:m|cm|km|ha|m²)\b)/g, '$1&nbsp;'); // keep a number and its unit on one line
 const btn = (text, attr) => `<button type="button" ${attr}>${text}</button>`;
 const ICONS = { // drawn on 24 x 24
+  folder: '<path d="M3 18.5v-13h6l2.2 2.6H21v10.4z"/>',
   coverage: '<rect x="3" y="3" width="10" height="8" rx="1.2"/><rect x="7" y="8" width="10" height="8" rx="1.2"/><rect x="11" y="13" width="10" height="8" rx="1.2"/>',
   detail: '<path d="M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16"/><path d="M9.3 9.3h5.4v5.4H9.3z" fill="currentColor"/>',
   photo: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.3" cy="10" r="1.7"/><path d="M21 16.5l-5.2-5.2L8 19"/>', terrain: '<path d="M2.5 19L9 7l4 7 2.6-4.2L21.5 19z"/>',

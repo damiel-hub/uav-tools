@@ -355,21 +355,22 @@ function foldOrSee(e) { // the arrow and the box of a group, in every table → 
   const set = e.target.matches('.fold') ? folded : hidden; if (set.has(id)) set.delete(id); else set.add(id);
   if (set === hidden) page.seen++; remember(); showTable(); showPoints(); showExport(); draw(); return true;
 }
-function dragToGroup(table, itemsOf, done) { // a row is pulled by its first cell onto a group, or onto one of the rows in it
+function dragToGroup(table, itemsOf, done) { // a row is pulled onto a group, or onto one of the rows in it; below the table it belongs to no group ('')
   let d = null; const mark = id => { for (const r of table.querySelectorAll('.grp')) r.classList.toggle('drop', r.dataset.g === id); };
   const stop = () => { if (d?.on) { $('carry').hidden = true; document.body.classList.remove('carrying'); mark(null); } d = null; };
-  table.addEventListener('pointerdown', e => { const tr = e.target.closest('tbody tr'); d = tr && tr.dataset.in !== undefined && e.target.closest('td') === tr.cells[0] && !e.button && !e.shiftKey && !e.ctrlKey && !e.metaKey ? { tr, x: e.clientX, y: e.clientY, on: false, to: null } : null; });
+  table.addEventListener('pointerdown', e => { const tr = e.target.closest('tbody tr'), control = e.target.closest('input,select,button'); d = tr && tr.dataset.in !== undefined && (!control || control.matches('[data-i],[data-name]')) && !e.button && !e.shiftKey && !e.ctrlKey && !e.metaKey ? { tr, x: e.clientX, y: e.clientY, on: false, to: null } : null; });
   table.addEventListener('pointermove', e => {
     if (!d) return; if (!e.buttons) return stop();
     if (!d.on) {
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6 || !table.querySelector('.grp')) return;
-      d.on = true; d.items = itemsOf(d.tr); table.setPointerCapture(e.pointerId); document.body.classList.add('carrying'); $('carry').textContent = d.items.length > 1 ? `${d.items.length} selected` : d.items[0].name; $('carry').hidden = false;
+      d.on = true; d.items = itemsOf(d.tr); table.setPointerCapture(e.pointerId); document.body.classList.add('carrying'); d.name = d.items.length > 1 ? `${d.items.length} selected` : d.items[0].name; $('carry').hidden = false;
     }
-    const c = $('carry'), box = table.parentElement.getBoundingClientRect(), r = document.elementFromPoint(e.clientX, e.clientY)?.closest('tbody tr'); c.style.left = `${e.clientX + 12}px`; c.style.top = `${e.clientY + 8}px`;
+    const c = $('carry'), box = table.parentElement.getBoundingClientRect(), all = $('panel').getBoundingClientRect(), end = Math.min(box.bottom, table.getBoundingClientRect().bottom), r = document.elementFromPoint(e.clientX, e.clientY)?.closest('tbody tr'); c.style.left = `${e.clientX + 12}px`; c.style.top = `${e.clientY + 8}px`;
     if (e.clientY < box.top + 34) table.parentElement.scrollTop -= 9; else if (e.clientY > box.bottom - 20) table.parentElement.scrollTop += 9; // on to rows that are not in sight
-    d.to = r && table.contains(r) ? r.dataset.g ?? r.dataset.in : null; mark(d.to);
+    d.to = r && table.contains(r) ? r.dataset.g ?? r.dataset.in : e.clientY > end && e.clientX > all.left && e.clientX < all.right && d.items.some(x => x.group) ? '' : null; if (d.to && d.items.every(x => groupId(x) === d.to)) d.to = null;
+    mark(d.to); const to = d.to && table.querySelector(`.grp[data-g="${CSS.escape(d.to)}"] .gname`); c.textContent = d.to === null ? d.name : `${d.name} → ${to?.textContent || 'No group'}`;
   });
-  table.addEventListener('pointerup', () => { const { on, to, items } = d || {}; stop(); if (on && to !== null && !items.every(x => groupId(x) === to)) done(items, to); });
+  table.addEventListener('pointerup', () => { const { on, to, items } = d || {}; stop(); if (on && to !== null) done(items, to); });
   table.addEventListener('pointercancel', stop);
 }
 function renameGroup(x, y, id) { const name = id.slice(2), list = members(name); askText(x, y, 'Group name', name, v => { for (const s of [folded, hidden]) if (s.delete(id)) s.add(`b:${v}`); groupBlocks(list, v); }); }
@@ -401,7 +402,7 @@ function groupTools(x, y, id) { // the menu of a group of blocks
   const name = id.slice(2), list = members(name), can = list.map(rowOf).filter(r => r && (r.drone === 'p4' || !whyNot(r).length));
   openMenu(x, y, name, [['Rename the group', () => renameGroup(x, y, id)], ['Rename the blocks…', () => renameBlocks(x, y, list)], ['Select all', () => { openTab('plan'); setBlocks(list); }], ['Show on the map', () => fit(list)], ['Save the mission files', () => fly(list.map(rowOf).filter(Boolean)), { off: !can.length }], null, ['Ungroup', () => groupBlocks(list, '')], ['Delete the blocks', () => change(blocks.filter(q => !list.includes(q)), null), { bad: true }]]);
 }
-const HEAD = [['Block'], ['Flight height EH (m)', 'Ellipsoidal height, which the drone flies by. The heights of your DEM (OH) plus the geoid height.'], ['Detail (cm)', 'Average over the block'], [`On ${ENOUGH}+ photos`, `Part of the block that is on ${ENOUGH} or more photos, with all flights that reach it. Pix4D's report calls that good.`], ['Photos'], ['Battery'], ['Takeoff']];
+const HEAD = [['Block', 'Groups: select rows, right-click, Group. Drag a row onto a group to put it there, or below the table to take it out.'], ['Flight height EH (m)', 'Ellipsoidal height, which the drone flies by. The heights of your DEM (OH) plus the geoid height.'], ['Detail (cm)', 'Average over the block'], [`On ${ENOUGH}+ photos`, `Part of the block that is on ${ENOUGH} or more photos, with all flights that reach it. Pix4D's report calls that good.`], ['Photos'], ['Battery'], ['Takeoff']];
 let counted = []; // the planned blocks in the numbers above the table: all of them, or the selected ones
 const SUMS = { flights: ['Flights', '', r => r.trip.flights, 'Flight'], minutes: ['In the air', 'min', r => r.trip.minutes], photos: ['Photos', '', r => r.route.photos], batteries: ['Batteries', '', r => r.trip.share] };
 function sumOf(k, list) { // as text. A block whose takeoff point is too far away has no flight to count; without a takeoff point, the way is missing
@@ -899,7 +900,7 @@ $('panel').addEventListener('click', e => { // a click on anything else lets go 
   if (others.length) { if (!card || !control) closeBlock(); } else if (picked && !card && !control && !$('p-plan').hidden) closeBlock(); // one open block stays while its numbers are changed, or a button is used
   if (morePoints.length || chosen && !control && !$('p-gcps').hidden) setPointsOn([]);
 });
-dragToGroup($('gtable'), tr => { const p = points[tr.dataset.b], all = pointsOn(); return all.includes(p) ? all : [p]; }, (list, id) => { const g = groups().find(g => `p:${g.key}` === id); groupPoints(g.own ? list : [...g.list, ...list], g.label); }); // a group by the letters of the names gets its name for good
+dragToGroup($('gtable'), tr => { const p = points[tr.dataset.b], all = pointsOn(); return all.includes(p) ? all : [p]; }, (list, id) => { const g = groups().find(g => `p:${g.key}` === id); if (!id) return groupPoints(list, ''); groupPoints(g.own ? list : [...g.list, ...list], g.label); }); // a group by the letters of the names gets its name for good
 $('table').addEventListener('focusin', e => { const b = blocks[e.target.dataset.h], tr = e.target.closest('tr'); if (b && b !== picked) inPlace(tr, () => pick(b, false)); });
 $('which').addEventListener('change', e => pick(blocks[e.target.value]));
 for (const [box, keys] of [['dials', ['height', 'gsd']], ['dials2', ['side', 'front', 'dir', 'speed', 'rth']]]) $(box).innerHTML = keys.map(k => [k, DIALS[k]]).map(([k, [label, unit, step, tip]]) => `<div class="dial" id="x-${k}"><div class="cap"><label for="d-${k}"${tip !== undefined ? ` data-tip="${tip}"` : ''}>${label}</label>${btn('↺', `data-undial="${k}" aria-label="${label}: back to automatic" title="Back to automatic"`)}</div><div class="num"><input id="d-${k}" data-dial="${k}" type="number" step="${step}"><span>${unit}</span></div>${k === 'height' || k === 'gsd' ? `<p id="s-${k}"></p>` : ''}</div>`).join('');

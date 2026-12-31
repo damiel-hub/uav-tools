@@ -125,8 +125,8 @@ function showFlight() {
   put($('height'), takeoffHeight(there, dem, own, gap, n, kept));
   const start = list.filter(b => b.takeoff).map(b => ({ b, ...bearing(p.at, b.takeoff), off: contains(b, p.at) ? 0 : toEdge(b, p.at).dist })).sort((a, b) => a.dist - b.dist || a.off - b.off)[0]; // several blocks can share a takeoff point: then the one you are in
   if (!list.includes(picked)) picked = (start?.dist < 100 && start.b) || list.find(b => contains(b, p.at)) || [...list].sort((a, b) => toEdge(a, p.at).dist - toEdge(b, p.at).dist)[0];
-  const names = list.map(b => b.name).join('\n');
-  if ($('block').dataset.names !== names) { $('block').dataset.names = names; $('block').innerHTML = list.map((b, i) => `<option value="${i}">${esc(b.name)}</option>`).join(''); }
+  const names = list.map(b => `${b.group || ''}\t${b.name}`).join('\n');
+  if ($('block').dataset.names !== names) { $('block').dataset.names = names; const pick = l => l.map(b => `<option value="${list.indexOf(b)}">${esc(b.name)}</option>`).join(''), g = blockGroups(list); $('block').innerHTML = g ? g.map(g => `<optgroup label="${esc(g.label)}">${pick(g.list)}</optgroup>`).join('') : pick(list); }
   if (document.activeElement !== $('block')) $('block').value = list.indexOf(picked);
   const b = picked, nb = geoidAt(...middle(b)) ?? 0, P = source === 'gps' ? own : dem, bad = text => put($('set'), `<p class="bad">${esc(text)}</p>`);
   if (P === null || P === undefined) return bad(source === 'gps' ? !me ? 'Tap the arrow on the map first, so the phone can measure its height, or choose DEM.' : 'This phone gives no height yet. Wait in an open place, or choose DEM.' : there ? 'No terrain here. Choose GPS, or another place.' : 'No terrain here. Choose GPS.');
@@ -171,13 +171,73 @@ function showPlace() { // the page of what is selected
   turnDial();
 }
 const heads = (...names) => names.map(n => `<span>${n}</span>`).join('');
-function lines(el, list, tell) { // the lines of a list; tell: item → [name, note, right, far right, stands out]
+// Groups of blocks and points, as in the planner. A group is known by 'b:' and its name for blocks, and by 'p:' and its key (core.js) for points.
+const folded = new Set(), hidden = new Set(); // groups whose lines are put away, and groups that are not on the map; kept on this phone
+for (const [k, set] of [['uav-folded', folded], ['uav-hidden', hidden]]) try { for (const id of JSON.parse(localStorage.getItem(k)) || []) set.add(id); } catch { /* private window */ }
+const keepGroups = () => { try { localStorage.setItem('uav-folded', JSON.stringify([...folded])); localStorage.setItem('uav-hidden', JSON.stringify([...hidden])); } catch { /* private window */ } };
+const firstName = p => p.id?.replace(/#\d+$/, '') || p.name; // a new name must not move a point to another group, so the letters of its first name count
+const groupId = x => x.polys ? `b:${x.group || ''}` : x.start ? 'p:start' : x.mark && !x.group ? 'p:mark' : `p:${keyOf({ group: x.group, name: firstName(x) })}`;
+page.hides = x => hidden.size > 0 && hidden.has(groupId(x)); page.seen = 0; // seen: changes with what is hidden, for the 3D view
+const isNamed = id => /^(b:.|p:=)/.test(id), fixed = ['b:', 'p:start', 'p:mark']; // isNamed: by hand, not by the letters of the names. fixed: nothing can be put in these
+function blockGroups(list) { // [{id, label, list}], those without a group last. null: there are no groups
+  const names = [...new Set(list.map(b => b.group || ''))].sort((a, b) => !a - !b || a.localeCompare(b, 'en', { numeric: true }));
+  return names.some(Boolean) ? names.map(n => ({ id: `b:${n}`, label: n || 'No group', list: list.filter(b => (b.group || '') === n) })) : null;
+}
+function gcpGroups(list) { // the same for the points, the nearest group first
+  const labels = new Map([['p:start', 'Takeoff points'], ['p:mark', 'Marks']]), all = new Map();
+  for (const g of pointGroups(list.filter(p => !fixed.includes(groupId(p))).map(p => ({ name: firstName(p), group: p.group })))) all.set(`p:${g.key}`, { id: `p:${g.key}`, label: g.label, list: [] });
+  for (const p of list) { const id = groupId(p); if (!all.has(id)) all.set(id, { id, label: labels.get(id), list: [] }); all.get(id).list.push(p); }
+  const at = new Map(list.map((p, i) => [p, i])), out = [...all.values()]; if (out.length < 2 && !isNamed(out[0]?.id)) return null;
+  return me ? out.sort((a, b) => at.get(a.list[0]) - at.get(b.list[0])) : out.sort((a, b) => fixed.indexOf(a.id) - fixed.indexOf(b.id));
+}
+function foldGroup(id) { if (folded.has(id)) folded.delete(id); else folded.add(id); keepGroups(); show(); }
+function seeGroup(id, on) { if (on) hidden.delete(id); else hidden.add(id); page.seen++; keepGroups(); show(); draw(); }
+const places = p => [...((p.polys ? blockGroups(blocks) : gcpGroups(points)) || []).filter(g => !fixed.includes(g.id)), { id: 'new', label: 'New group' }, ...(p.group ? [{ id: '', label: p.mark ? 'Marks' : 'No group' }] : [])]; // where it can be put
+function freeGroup() { const used = new Set([...blocks, ...points].map(q => q.group)); let i = 1; while (used.has(`Group ${i}`)) i++; return `Group ${i}`; } // it can be renamed afterwards
+function setGroup(list, names) { // names: of the group of each one, '' for none
+  list.forEach((q, i) => { q.group = names[i] || undefined; if (!q.file && !q.mark) { const all = q.polys ? zones : edits; all[q.id] = { ...all[q.id], group: { to: names[i] || '', was: q.given || '' } }; } }); // a group that is new in the package wins
+  if (list.some(q => q.file)) keep(); if (list.some(q => q.mark)) keepMarks(); if (list[0].polys) keepZones(); else keepEdits();
+  page.seen++;
+}
+function regroup(list, id) { // puts them in the group with this id, one of places()
+  const g = places(list[0]).find(g => g.id === id), name = id === 'new' ? freeGroup() : id && g.label, all = id && id !== 'new' && !isNamed(id) ? [...new Set([...g.list, ...list])] : list, old = all.map(q => q.group); // a group by the letters of the names gets its name for good
+  if (all !== list) sameGroup(id, `p:=${name}`);
+  setGroup(all, all.map(() => name)); undo = () => { if (all !== list) sameGroup(`p:=${name}`, id); setGroup(all, old); };
+  undoable(`${list[0].name} is in ${name || (list[0].mark ? 'Marks' : 'no group')} now.`); show(); draw();
+}
+function sameGroup(from, to) { for (const s of [folded, hidden]) if (s.delete(from)) s.add(to); keepGroups(); } // a group gets another name: what was set for it goes along
+function renameGroup(g, name) {
+  const id = g.list[0].polys ? `b:${name}` : `p:=${name}`, old = g.list.map(q => q.group); if (id === g.gid) return;
+  sameGroup(g.gid, id); setGroup(g.list, old.map(() => name)); undo = () => { sameGroup(id, g.gid); setGroup(g.list, old); }; undoable(`${g.name} is now ${name}.`);
+}
+const GACTS = { name: ['edit', 'Rename', g => openForm({ g })], see: ['fit', 'Show on the map', g => { if (!isShown(g)) seeGroup(g.gid, true); fitBox(grow(join(g.list.map(q => q.box || [...q.at, ...q.at])), 60)); }], none: ['close', 'Ungroup', g => { const old = g.list.map(q => q.group); setGroup(g.list, old.map(() => '')); undo = () => setGroup(g.list, old); undoable(`${g.name} is no group any more.`); show(); draw(); }] };
+const isShown = g => !hidden.has(g.gid);
+let lifted = null;                 // the line that is carried to a group: {p, el, x, y, to, top}
+function lift(p, el, t) { // the list makes room for the groups, so that all of them are near the finger
+  shutMenu(); if (swiped) shutSwipe(); pull = null;
+  const s = $('scroll'); lifted = { p, el, x: t.clientX, y: t.clientY, to: null, top: s.scrollTop };
+  el.insertAdjacentHTML('beforeend', `<div class="drops">${places(p).map(g => `<div class="grp" data-to="${esc(g.id)}">${icon(g.id === 'new' ? 'plus' : g.id ? 'folder' : 'close')}<b>${esc(g.label)}</b>${g.list ? `<span>${g.list.length}</span>` : ''}</div>`).join('')}</div>`);
+  el.classList.add('lifting'); $('carry').hidden = false;
+  const box = s.getBoundingClientRect(), mine = el.getBoundingClientRect(); if (mine.bottom > box.bottom || mine.top < box.top) s.scrollTop += mine.top - box.top - 10;
+  const go = () => { if (!lifted) return; const b = s.getBoundingClientRect(); s.scrollTop += lifted.y < b.top + 36 ? -7 : lifted.y > b.bottom - 36 ? 7 : 0; aim(); requestAnimationFrame(go); }; go();
+}
+function aim() {
+  const { p, el, x, y } = lifted, over = document.elementFromPoint(x, y)?.closest('[data-to]'), to = over && el.contains(over) && over.dataset.to !== groupId(p) ? over : null, c = $('carry');
+  lifted.to = to ? to.dataset.to : null; for (const g of el.querySelectorAll('[data-to]')) g.classList.toggle('drop', g === to);
+  c.textContent = to ? `${p.name} → ${to.querySelector('b').textContent}` : p.name; c.style.left = `${Math.max(8, Math.min(innerWidth - c.offsetWidth - 8, x - c.offsetWidth / 2))}px`; c.style.top = `${Math.max(8, y - 62)}px`; // above the finger
+}
+function putDown(drop) {
+  const { p, el, to, top } = lifted; lifted = null; el.querySelector('.drops').remove(); el.classList.remove('lifting'); $('carry').hidden = true; $('scroll').scrollTop = top;
+  if (drop && to !== null) regroup([p], to);
+}
+function lines(el, list, tell, groups) { // the lines of a list; tell: item → [name, note, right, far right, stands out]. groups: [{id, label, list}], each under its name
   if (swipe) return; // not under a finger that slides a line
-  el.items = list; if (swiped?.el === el && !list.includes(swiped.p)) swiped = null;
-  put(el, list.map((p, i) => {
+  el.items = list; el.groups = groups; if (swiped?.el === el && !list.includes(swiped.p)) swiped = null;
+  const line = (p, i) => {
     const [name, note, a, b, on] = tell(p), open = swiped?.p === p;
     return `<div class="prow${on ? ' on' : ''}${open ? ' open' : ''}" role="listitem" data-i="${i}"${open ? ` style="${slid(swiped.side * ACTS_WIDE)}"` : ''}>${open ? acts(swiped.side) : ''}<button class="front" type="button"><b>${esc(name)}${note ? `<small>${esc(note)}</small>` : ''}</b><span>${a}</span><span>${b}</span></button></div>`;
-  }).join(''));
+  }, at = groups && new Map(list.map((p, i) => [p, i]));
+  put(el, groups ? groups.map(g => { const shut = folded.has(g.id), off = hidden.has(g.id); return `<div class="grp${off ? ' off' : ''}" data-g="${esc(g.id)}"><button type="button" class="fold" aria-expanded="${!shut}"><b>${esc(g.label)}</b><span>${g.list.length}</span></button><label class="see"><input type="checkbox" data-see${off ? '' : ' checked'} aria-label="Show ${esc(g.label)} on the map"></label></div>${shut ? '' : `<div class="in">${g.list.map(p => line(p, at.get(p))).join('')}</div>`}`; }).join('') : list.map(line).join(''));
 }
 let onlyMarks = false;             // the list shows my marks only
 let typed = null;                  // the place that the coordinates in the search box stand for
@@ -190,7 +250,7 @@ function showList() {
   $('plist').hidden = !list.length; $('none').hidden = !!list.length;
   $('none').textContent = q ? 'No point has this name. For a place, type latitude and longitude, or E and N.' : 'No points yet. Add files with +, or type coordinates.';
   put($('phead'), list.length ? heads('Point', me ? 'Distance' : `${esc(proj.name)} E, N`, me ? 'Direction' : 'Block') : '');
-  lines($('plist'), list, p => { const d = me && bearing(me.at, p.at); return [p.name, noteOf(p), d ? distText(d.dist) : metres(p.at, 0), d ? d.text : where(p.at), chosen && chosen.p === p]; });
+  lines($('plist'), list, p => { const d = me && bearing(me.at, p.at); return [p.name, noteOf(p), d ? distText(d.dist) : metres(p.at, 0), d ? d.text : where(p.at), chosen && chosen.p === p]; }, q || onlyMarks ? null : gcpGroups(list)); // what was searched for is never put away
 }
 function showCalc() { // conv is what was typed here; it has nothing to do with what is selected on the map
   const at = conv?.at, dem = at ? demEh(at) : null, n = at ? geoidAt(...at) : null, eh = $('eh').value.trim() === '' ? null : Number($('eh').value), gap = eh === null || dem === null ? 0 : Math.abs(eh - dem), lost = !at && $('cq').value.trim() && $('hits').hidden;
@@ -232,10 +292,10 @@ function showChip() { // on the map, so it is there with every tab, and with the
 
 const noteOf = p => p.mark ? p.mark.note : p.note;
 const when = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), editedAt = p => p.mark ? p.mark.edited : p.edited;
-let edits = {};                    // what was changed here on the points of the package, by p.id: {name, note, gone}
+let edits = {};                    // what was changed here on the points of the package, by p.id: {name, note, gone, group: {to, was: in the package}}
 const full = () => say(['This phone has no room to keep the change. Share your marks before you close the app']);
 const keepEdits = () => store.set('field:edits', edits).catch(full);
-const keepMarks = () => store.set('field:marks', points.filter(p => p.mark).map(p => ({ name: p.name, lonlat: proj.toLonLat(...p.at), ...(p.eh === undefined ? {} : { eh: p.eh }), mark: p.mark }))).catch(full);
+const keepMarks = () => store.set('field:marks', points.filter(p => p.mark).map(p => ({ name: p.name, lonlat: proj.toLonLat(...p.at), ...(p.eh === undefined ? {} : { eh: p.eh }), ...(p.group ? { group: p.group } : {}), mark: p.mark }))).catch(full);
 function keepPoint(p, change) { if (p.polys) keepZone(p, change); else if (p.mark) keepMarks(); else if (p.file) keep(); else { edits[p.id] = { ...edits[p.id], ...change }; keepEdits(); } }
 const spotKey = lonlat => lonlat.map(v => v.toFixed(7)).join();
 const homeOfPoint = p => ({ lonlat: proj.toLonLat(...p.at), eh: p.eh, from: p.from }); // where a point was before it was moved, with its measured height
@@ -254,7 +314,7 @@ function goHome(p) { // back to the place it had in the package or file
 }
 function planned(list) { // the points of a package, with what was changed here
   const times = {};
-  for (const p of list) { const n = times[p.name] = (times[p.name] || 0) + 1; p.id = n > 1 ? `${p.name}#${n}` : p.name; const e = edits[p.id]; if (e?.name) p.name = e.name; if (e?.note) p.note = e.note; if (e?.edited) p.edited = e.edited; if (e?.place?.was === spotKey(proj.toLonLat(...p.at))) { p.home = homeOfPoint(p); relocate(p, { at: proj.fromLonLat(...e.place.lonlat), eh: undefined, from: undefined }); } }
+  for (const p of list) { const n = times[p.name] = (times[p.name] || 0) + 1; p.id = n > 1 ? `${p.name}#${n}` : p.name; const e = edits[p.id]; p.given = p.group || ''; if (e?.group?.was === p.given) p.group = e.group.to || undefined; if (e?.name) p.name = e.name; if (e?.note) p.note = e.note; if (e?.edited) p.edited = e.edited; if (e?.place?.was === spotKey(proj.toLonLat(...p.at))) { p.home = homeOfPoint(p); relocate(p, { at: proj.fromLonLat(...e.place.lonlat), eh: undefined, from: undefined }); } }
   return list.filter(p => !edits[p.id]?.gone);
 }
 const bringBack = () => { for (const e of Object.values(edits)) delete e.gone; for (const z of Object.values(zones)) delete z.gone; undo = null; keepZones(); return keepEdits(); }; // with a package that is added again, deleted points are there again
@@ -266,7 +326,8 @@ function record() { // the pin on the map: the place that was tapped, or else wh
   openForm({ place, mine: me && { at: [...me.at], late: (Date.now() - me.time) / 1000, mark: { time: me.time, acc: me.acc, ...(high === null ? {} : { high }) } }, from: place ? 'place' : 'me', note: by ? `At ${chosen.name}` : '' });
 }
 function openForm(d) {
-  draft = d; shutMenu();
+  draft = d; shutMenu(); $('fnote').parentElement.hidden = $('fwhere').hidden = !!d.g;
+  if (d.g) { $('ftitle').textContent = 'Rename the group'; $('fname').value = d.g.name; $('ffrom').hidden = true; $('form').showModal(); return $('ftitle').focus(); }
   $('ftitle').textContent = d.p ? `Edit ${d.p.name}` : 'New mark';
   $('fname').value = d.p ? d.p.name : `Mark ${1 + Math.max(0, ...points.map(p => +(p.mark && p.name.match(/^Mark (\d+)$/)?.[1] || 0)))}`; $('fnote').value = d.p ? noteOf(d.p) || '' : d.note;
   showForm(); $('form').showModal(); $('ftitle').focus(); // the keyboard waits until a box is tapped
@@ -282,6 +343,7 @@ function saveForm() {
   if (!draft) return;
   const { p: old, place, mine, from } = draft, name = $('fname').value.replace(/[,;\s"]+/g, ' ').trim(), note = $('fnote').value.trim(); // a comma would break the shared table
   if (!name) return $('fname').focus();
+  if (draft.g) { renameGroup(draft.g, name); shutForm(); show(); return draw(); }
   if (old) {
     const edited = name === old.name && note === (noteOf(old) || '') ? editedAt(old) : Date.now();
     old.name = name; if (old.mark) Object.assign(old.mark, { note, edited }); else Object.assign(old, { note, edited });
@@ -328,17 +390,26 @@ function endMove(save) {
   show(); draw();
 }
 
-const ACTS = { edit: ['edit', 'Edit', p => openForm({ p })], move: ['move', 'Move', startMove], back: ['back', 'Back to its place', goHome], share: ['share', 'Share', p => sharePoint(p)], delete: ['trash', 'Delete', remove] };
+const ACTS = { edit: ['edit', 'Edit', p => openForm({ p })], group: toGroup, move: ['move', 'Move', startMove], back: ['back', 'Back to its place', goHome], share: ['share', 'Share', p => sharePoint(p)], delete: ['trash', 'Delete', remove] };
 const addHere = at => openForm({ place: { at, name: 'New point', rough: true }, mine: null, from: 'place', note: '' });
 const HERE = { point: ['pin', 'Add a point', p => addHere(p.at)], block: ['shape', 'Add a block', p => editBlock(null, p.at)] }; // for a place with nothing there
-const actsOf = p => p.here ? HERE : p.polys ? ZACTS : ACTS;
+const actsOf = p => p.here ? HERE : p.gid ? GACTS : p.polys ? ZACTS : ACTS;
+const fits = (k, p, pen, at) => k === 'edit' ? !pen : k === 'point' ? at : k === 'block' ? canPlan() : k === 'back' ? p.home : k === 'group' ? p.polys || points.includes(p) && !p.start : k === 'name' ? !fixed.includes(p.gid) : k === 'none' ? isNamed(p.gid) : k !== 'shape' || canPlan();
 let menuAt = null;                 // the place that was held, for what can be added there
 let menuFor = null;
 function openMenu(p, x, y, pen, at = null) { // pen: the pencil is right beside it, so it needs no Edit
   // everything that can be done with a point: by holding it, or with the three dots on its card
   menuFor = p; menuAt = at; draw(); const m = $('menu'), all = actsOf(p);
-  m.innerHTML = `<strong>${p.here ? latLon(p.at, 6) : esc(p.name)}</strong>${Object.entries(all).filter(([k]) => k === 'edit' ? !pen : k === 'point' ? at : k === 'block' ? canPlan() : k === 'back' ? p.home : k !== 'shape' || canPlan()).map(([k, [i, text]]) => btn(`${icon(i)}${text}`, `role="menuitem" data-do="${k}"`)).join('')}`;
-  m.hidden = false; m.style.left = `${Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, x - m.offsetWidth / 2))}px`; m.style.top = `${Math.max(8, y + 14 + m.offsetHeight > innerHeight - 8 ? y - 14 - m.offsetHeight : y + 14)}px`;
+  m.innerHTML = `<strong>${p.here ? latLon(p.at, 6) : esc(p.name)}</strong>${Object.entries(all).filter(([k]) => fits(k, p, pen, at)).map(([k, [i, text]]) => btn(`${icon(i)}${text}`, `role="menuitem" data-do="${k}"`)).join('')}`;
+  putMenu(x, y);
+}
+function openPlaces(p) { // instead of the menu that was there: the groups
+  const m = $('menu'), { left, top } = m.style, now = groupId(p); menuFor = p;
+  m.innerHTML = `<strong>Move ${esc(p.name)} to</strong>${places(p).map(g => btn(`${icon(g.id === 'new' ? 'plus' : g.id ? 'folder' : 'close')}${esc(g.label)}`, `role="menuitem" data-to="${esc(g.id)}"${g.id === now ? ' disabled' : ''}`)).join('')}`;
+  m.hidden = false; m.style.left = left; m.style.top = `${Math.max(8, Math.min(parseFloat(top), innerHeight - m.offsetHeight - 8))}px`;
+}
+function putMenu(x, y) {
+  const m = $('menu'); m.hidden = false; m.style.left = `${Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, x - m.offsetWidth / 2))}px`; m.style.top = `${Math.max(8, y + 14 + m.offsetHeight > innerHeight - 8 ? y - 14 - m.offsetHeight : y + 14)}px`;
 }
 function shutMenu() { if (menuFor?.here) draw(); menuFor = null; $('menu').hidden = true; }
 
@@ -414,14 +485,15 @@ page.tap = (at, near, on) => { // on: the block that was hit in 3D
     setCard(true); return show();
   }
   if (!card && !$('p-fly').hidden && !near) { // in Flight, a block that is tapped is the one to fly; inside that block, or outside all of them, it is the takeoff place
-    const inIt = b => b === on || contains(b, at), b = picked && inIt(picked) ? null : flyable().filter(inIt).sort((a, b) => a.ha - b.ha)[0];
+    const inIt = b => b === on || contains(b, at), b = picked && inIt(picked) ? null : flyable().filter(b => inIt(b) && !page.hides(b)).sort((a, b) => a.ha - b.ha)[0];
     if (b) { picked = b; show(); return draw(); }
   }
-  const b = !near && (card || $('p-fly').hidden) && (on || blocks.filter(b => contains(b, at)).sort((a, b) => a.ha - b.ha)[0]);
+  const b = !near && (card || $('p-fly').hidden) && (on || blocks.filter(b => contains(b, at) && (!page.hides(b) || b === zone)).sort((a, b) => a.ha - b.ha)[0]);
   if (b && b !== zone && !(chosen && !chosen.p && contains(b, chosen.at))) { openBlock(b, false); if (scene.on && bare() && upright.matches) snap(0.58); return; } // first the block; a tap in the block that is open means the place itself
   choose(near ? asPlace(near) : { at, name: 'Tapped place', rough: true });
 };
 page.turns = true;
+const inSight = () => picked && (!page.hides(picked) || !card && !$('p-fly').hidden) ? picked : null; // the block to fly, which is chosen by itself: in a hidden group it is only seen with Flight open
 let scaled = '';
 function showScale() { // always there once the map has a place, also without a package
   const on = !!proj && !!(extent() || me || chosen || layers.some(([l, on]) => on && l === 'sat')), k = view.s / dpr(), nice = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000].filter(m => m * k < 110).pop() || 2, up = $('readout').hidden ? 26 : 26 + $('readout').offsetHeight + 7;
@@ -438,9 +510,9 @@ function drawCross(x, y, u) {
 }
 page.paint = u => {
   if (scene.on) { showPhoto = layers.find(([k]) => k === 'photo')[1]; $('north').hidden = true; scene.paint(u); if (moving) drawCross(canvas.width / 2, canvas.height / 2, u); return; }
-  const inside = me ? blocks.filter(b => contains(b, me.at)) : [];
+  const inside = me ? blocks.filter(b => contains(b, me.at) && !page.hides(b)) : [];
   drawBase();
-  drawBlocks([...inside, ...[picked, zone, shaping?.b].filter(Boolean)]); paintZone(u);
+  drawBlocks([...inside, ...[inSight(), zone, shaping?.b].filter(Boolean)]); paintZone(u);
   paintFlight(u);
   if (me && chosen && (card || $('p-fly').hidden)) dashed(me.at, chosen.at); // not in Flight: there the place is for the drone, not to walk to
   if (conv && !card && !$('p-calc').hidden) { spot(conv.at, 7, '#fff', '#111'); const [x, y] = scr(conv.at); label(conv.name, x, y - 13 * u); }
@@ -526,7 +598,7 @@ addEventListener('resize', () => { if (upright.matches) snap(sheet.now); else $(
 
 // ---------- files ----------
 
-const keep = () => store.set('field:extra', { crs: crsKey(proj), blocks: blocks.filter(b => b.file && b !== shaping?.b).map(b => [b.name, b.polys, b.file, { note: b.note, ...Object.fromEntries(PLANNED.map(k => [k, b[k]])) }]), points: points.filter(p => p.file) }).catch(() => problems.push('This phone has no room to keep the files, so add them again next time'));
+const keep = () => store.set('field:extra', { crs: crsKey(proj), blocks: blocks.filter(b => b.file && b !== shaping?.b).map(b => [b.name, b.polys, b.file, { note: b.note, group: b.group, ...Object.fromEntries(PLANNED.map(k => [k, b[k]])) }]), points: points.filter(p => p.file) }).catch(() => problems.push('This phone has no room to keep the files, so add them again next time'));
 function usePack(head) {
   dropEdit(); flat();
   clear = (head.clear ?? 30) + (head.margin ?? 0); opts = readOpts(head.options); packed = true; shadeOf = '';
@@ -571,7 +643,7 @@ async function takeNow(list) {
 }
 async function wipe() { // the marks stay: they were made here, and each has its own Delete
   if (moving) endMove(false); dropEdit(); flat(); await bringBack();
-  opts = null; zone = null; G = null; GEO = null; photos = []; blocks = []; points = points.filter(p => p.mark); picked = chosen = null; setConv(null); startAt = 'me'; packed = false; problems = []; anchor = null; shadeOf = '';
+  opts = null; zone = null; G = null; GEO = null; photos = []; blocks = []; points = points.filter(p => p.mark); picked = chosen = null; setConv(null); startAt = 'me'; packed = false; hidden.clear(); keepGroups(); problems = []; anchor = null; shadeOf = '';
   await store.set('field:pack', undefined); await store.set('field:extra', undefined);
   say([]); show(); draw();
 }
@@ -630,17 +702,24 @@ const acts = side => `<div class="acts" style="justify-content:${side < 0 ? 'fle
 const slid = x => `--x:${x}px;--k:${x < 0 ? 1 + x / ACTS_WIDE : 1}`; // to the left the numbers fade and the name stays, so it is clear what will be deleted
 function slide(row, x, glide) { row.classList.toggle('glide', !!glide); row.style = x ? slid(x) : ''; }
 function shutSwipe() { if (!swiped) return; const row = swiped.el.querySelector('.prow.open'); swiped = null; if (row) { row.classList.remove('open'); slide(row, 0, true); } }
+const headOf = (el, t) => { const id = t.closest('.grp')?.dataset.g, g = id && el.groups?.find(g => g.id === id); return g ? { gid: g.id, name: g.label, list: g.list } : null; };
 function swipeList(el, open) {
 el.addEventListener('touchstart', e => {
-  endHold(); const row = e.target.closest('.prow'), p = row && el.items[row.dataset.i], t = e.touches[0];
+  endHold(); const row = e.target.closest('.prow'), p = row && el.items[row.dataset.i], t = e.touches[0], head = e.target.closest('.fold');
+  if (lifted) return; held1 = false; if (head && e.touches.length === 1) startHold(() => headOf(el, head), t.clientX, t.clientY);
   if (e.touches.length > 1 || !p || e.target.closest('.acts')) { swipe = null; return; }
   if (swiped && swiped.p !== p) shutSwipe();
   swipe = points.includes(p) || p.polys ? { row, p, x: t.clientX, y: t.clientY, from: swiped ? swiped.side * ACTS_WIDE : 0, to: null, last: [] } : null; // a typed position is no point yet
   if (swipe) startHold(() => swipe && swipe.to === null ? p : null, t.clientX, t.clientY);
 }, { passive: true });
 el.addEventListener('touchmove', e => {
-  if (!swipe) return;
+  if (!swipe) { if (held1 && e.cancelable) e.preventDefault(); else endHold(); return; }
   const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+  if (held1 && swipe.to === null) { // held, and now pulled: to another group
+    if (e.cancelable) e.preventDefault();
+    if (lifted) { lifted.x = t.clientX; lifted.y = t.clientY; aim(); } else if (Math.hypot(dx, dy) > 12 && !swipe.p.start) lift(swipe.p, el, t);
+    return;
+  }
   if (Math.hypot(dx, dy) > 9) endHold();
   if (swipe.to === null) { if (Math.abs(dy) > 9 && Math.abs(dy) >= Math.abs(dx)) { swipe = null; return; } if (Math.abs(dx) < 10 || held1) return; swipe.x = t.clientX; swipe.to = swipe.from; }
   if (e.cancelable) e.preventDefault();
@@ -651,6 +730,7 @@ el.addEventListener('touchmove', e => {
 }, { passive: false });
 for (const type of ['touchend', 'touchcancel']) el.addEventListener(type, e => {
   endHold(); const s = swipe; swipe = null;
+  if (lifted) { if (e.cancelable) e.preventDefault(); return putDown(type === 'touchend'); }
   if (held1) { if (e.cancelable) e.preventDefault(); return; }
   if (!s || s.to === null) return;
   if (e.cancelable) e.preventDefault(); // no tap
@@ -658,25 +738,27 @@ for (const type of ['touchend', 'touchcancel']) el.addEventListener(type, e => {
   swiped = open ? { p: s.p, side, el } : null; s.row.classList.toggle('open', !!open); slide(s.row, open ? side * ACTS_WIDE : 0, true);
 });
 el.addEventListener('click', e => { // the whole line can be tapped
+  const head = e.target.closest('.grp'); if (head) return swiped ? shutSwipe() : e.target.closest('.fold') ? foldGroup(head.dataset.g) : undefined;
   const row = e.target.closest('.prow'), p = row && el.items[row.dataset.i], act = e.target.closest('[data-do]'); if (!p) return;
   if (act) { swiped = null; show(); return actsOf(p)[act.dataset.do][2](p); }
   if (swiped) return shutSwipe();
   open(p);
 });
-el.addEventListener('contextmenu', e => { e.preventDefault(); const p = el.items[e.target.closest('.prow')?.dataset.i]; if (e.pointerType === 'mouse' && p && p !== typed) openMenu(p, e.clientX, e.clientY); });
+el.addEventListener('change', e => { if (e.target.matches('[data-see]')) seeGroup(e.target.closest('.grp').dataset.g, e.target.checked); });
+el.addEventListener('contextmenu', e => { e.preventDefault(); const p = el.items[e.target.closest('.prow')?.dataset.i] || headOf(el, e.target); if (e.pointerType === 'mouse' && p && p !== typed) openMenu(p, e.clientX, e.clientY); });
 }
 swipeList($('plist'), p => goTo(p === typed ? typed : asPlace(p))); swipeList($('blist'), b => openBlock(b));
 
 // holding a point or a block on the map
-const pointNear = at => { const p = points.map(p => ({ p, d: pixels(p.at, at) })).sort((a, b) => a.d - b.d)[0]; return p?.d < 24 ? p.p : null; };
-const thingAt = at => at && !shaping && (pointNear(at) || [zone, picked, ...blocks].find(b => b && contains(b, at)) || { here: true, at }), under = e => page.solid ? page.solid.aim(e)?.at : world(e);
+const pointNear = at => { const p = points.filter(p => !page.hides(p) || p === chosen?.p).map(p => ({ p, d: pixels(p.at, at) })).sort((a, b) => a.d - b.d)[0]; return p?.d < 24 ? p.p : null; };
+const thingAt = at => at && !shaping && (pointNear(at) || [zone, inSight(), ...blocks.filter(b => !page.hides(b))].find(b => b && contains(b, at)) || { here: true, at }), under = e => page.solid ? page.solid.aim(e)?.at : world(e);
 let holdAt = null;
 canvas.addEventListener('pointerdown', e => { shutMenu(); held1 = false; if (moving || shaping || e.button || !e.isPrimary) return endHold(); holdAt = [e.clientX, e.clientY]; const at = under(e); startHold(() => thingAt(at), e.clientX, e.clientY, at); });
 canvas.addEventListener('pointermove', e => { if (holdAt && Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 9) endHold(); });
 for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, endHold);
 canvas.addEventListener('contextmenu', e => { e.preventDefault(); const p = e.pointerType === 'mouse' && !moving && !shaping && thingAt(under(e)); if (p) openMenu(p, e.clientX, e.clientY, false, under(e)); });
 
-$('menu').addEventListener('click', e => { const b = e.target.closest('[data-do]'), p = menuFor; if (!b || !p) return; const at = menuAt; shutMenu(); actsOf(p)[b.dataset.do][2](p, at); });
+$('menu').addEventListener('click', e => { const b = e.target.closest('[data-do],[data-to]'), p = menuFor; if (!b || !p) return; const at = menuAt; shutMenu(); if (b.dataset.to !== undefined) return regroup([p], b.dataset.to); actsOf(p)[b.dataset.do][2](p, at); });
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#menu')) shutMenu(); }, true);
 addEventListener('keydown', e => { if (e.key === 'Escape') shutMenu(); });
 $('rec').addEventListener('click', record);

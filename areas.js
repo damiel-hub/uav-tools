@@ -3,7 +3,7 @@
 
 let opts = null;                   // settings that came with the package: drone, overlaps, safe distance...
 let zone = null;                   // the block whose page is open
-let zones = {};                    // what was changed here on the blocks of the package, by .id: {name, note, gone, shape}
+let zones = {};                    // what was changed here on the blocks of the package, by .id: {name, note, gone, shape, group: {to, was: in the package}}
 let rows = [], checks = [], shown = null; // for the 3D view: every block with its flight, and no mission files
 const STANDARD = { drone: 'm3e', side: '80', front: '80', gsd: '5', air: '', heights: 'asl' };
 function readOpts(o) { const f = { ...STANDARD, ...o }; return { ...f, side: +f.side, front: +f.front, gsd: +f.gsd, clear, air: +f.air || DRONES[f.drone].air }; }
@@ -42,12 +42,12 @@ function packBlocks(list) { // the blocks of a package, with what was changed he
   return list.map(b => {
     const n = { ...makeBlock(b.name, b.polys, proj), ...b, ...b.set, height: b.own }, k = times[b.name] = (times[b.name] || 0) + 1; n.polys = b.polys;
     if (n.height === undefined && b.h !== undefined) n.kept ??= b.h + (geoidAt(...middle(n)) ?? 0);
-    n.id = k > 1 ? `${b.name}#${k}` : b.name; n.was = `${outlineKey(b.polys)} ${JSON.stringify([b.h, b.own, b.side, b.set])}`;
-    const s = zones[n.id]?.shape; return s && (s.was === n.was || s.was === outlineKey(b.polys)) ? { ...n, ...makeBlock(n.name, s.polys, DEG), ...s.got } : n;
+    n.id = k > 1 ? `${b.name}#${k}` : b.name; n.given = n.group || ''; const mark = set => `${outlineKey(b.polys)} ${JSON.stringify([b.h, b.own, b.side, set])}`; n.was = mark({ ...b.set, group: undefined }); // another group is no other plan
+    const s = zones[n.id]?.shape; return s && [n.was, mark(b.set), outlineKey(b.polys)].includes(s.was) ? { ...n, ...makeBlock(n.name, s.polys, DEG), ...s.got } : n;
   });
 }
 function nameBlocks() { // after the takeoff points have got their names, which they keep in `edits`
-  for (const b of blocks) { const z = !b.file && zones[b.id]; if (z?.name) b.name = z.name; if (z?.note) b.note = z.note; }
+  for (const b of blocks) { const z = !b.file && zones[b.id]; if (z?.name) b.name = z.name; if (z?.note) b.note = z.note; if (z?.group?.was === b.given && !b.file) b.group = z.group.to || undefined; }
   blocks = blocks.filter(b => b.file || !zones[b.id]?.gone); nameStarts();
 }
 function nameStarts() { const all = takeoffs(); for (const p of points) if (p.start && !edits[p.id]?.name) { const s = all.find(s => s.at[0] === p.at[0] && s.at[1] === p.at[1]); if (s) p.name = takeoffName(s); } }
@@ -58,7 +58,7 @@ function swapBlock(old, b) { blocks = blocks.map(x => x === old ? b : x); if (pi
 function showBlocks() {
   $('newblock').hidden = !canPlan(); $('noblock').hidden = !!blocks.length;
   put($('bhead'), blocks.length ? heads('Block', me ? 'Distance' : 'Area', me ? 'Direction' : '') : '');
-  lines($('blist'), blocks, b => { const inside = me && contains(b, me.at), d = me && !inside && toEdge(b, me.at); return [b.name, b.note, inside ? 'You are in it' : d ? distText(d.dist) : areaText(b.ha), d ? d.text : '', b === zone || b === picked]; });
+  lines($('blist'), blocks, b => { const inside = me && contains(b, me.at), d = me && !inside && toEdge(b, me.at); return [b.name, b.note, inside ? 'You are in it' : d ? distText(d.dist) : areaText(b.ha), d ? d.text : '', b === zone || b === picked]; }, blockGroups(blocks));
 }
 function openBlock(b, look = true) {
   choose(null); zone = b; setCard(true); show(); draw();
@@ -80,7 +80,8 @@ function zonePage() {
     ${blockFacts(b, r, n)}
     ${`<div class="row">${b.h === undefined ? '' : btn('Fly this block', 'data-zone="fly" class="main"')}${canPlan() && !scene.on ? btn('3D view', 'data-zone="solid"') : ''}</div>`}`;
 }
-const ZACTS = { point: ['pin', 'Add a point here', (b, at) => addHere(at)], edit: ['edit', 'Edit', b => editBlock(b)], share: ['share', 'Share as KML', b => shareZone(b)], delete: ['trash', 'Delete', b => remove(b)] };
+const toGroup = ['folder', 'Move to group', p => openPlaces(p)];
+const ZACTS = { point: ['pin', 'Add a point here', (b, at) => addHere(at)], edit: ['edit', 'Edit', b => editBlock(b)], group: toGroup, share: ['share', 'Share as KML', b => shareZone(b)], delete: ['trash', 'Delete', b => remove(b)] };
 function flyBlock(b) { picked = b; zone = null; openTab('fly'); show(); fit([b]); }
 
 // ---------- height, overlap, speed ----------
@@ -100,6 +101,10 @@ function editBlock(old, at) { // name, outline and settings together. Without a 
   $('bname').value = b.name; $('bnote').value = b.note || ''; document.body.classList.add('editing'); $('shapebar').hidden = false; $('scroll').scrollTop = 0;
   if (upright.matches && sheet.now !== 0.58) snap(0.58);
   judge(20); show(); if (!scene.on) setTimeout(() => { if (shaping) fitBox(grow(shaping.b.box, 20)); }, 280);
+}
+function editFlown() { // from the Flight tab, and back to it, with the same takeoff place
+  if (!picked) return;
+  const flight = { chosen, startAt, source, heightOf }; if (canPlan()) zone = null; editBlock(picked); if (shaping) shaping.flight = flight;
 }
 function showTune() {
   const s = shaping; $('tune').hidden = !s; if (!s) return;
@@ -135,7 +140,7 @@ function showShape() { // the line on the map: how it stands, and the corner tha
 }
 function endEdit(save) { // false when it cannot be saved
   if (save && (shaping.timer || !shaping.r)) judgeNow();
-  const { old, b, r, why, timer } = shaping, name = cleanName($('bname').value), note = $('bnote').value.trim(), changed = b !== old;
+  const { old, b, r, why, timer, flight } = shaping, name = cleanName($('bname').value), note = $('bnote').value.trim(), changed = b !== old;
   if (save && !name) { $('bname').focus(); return false; }
   if (save && changed && (why || !r)) return false;
   const named = renamed(); clearTimeout(timer); shaping = null; document.body.classList.remove('editing'); $('shapebar').hidden = true; document.activeElement?.blur();
@@ -148,6 +153,7 @@ function endEdit(save) { // false when it cannot be saved
     undoable(`${name} saved.${changed ? ` Flight height ${(now.h + r.n).toFixed(1)} m EH.` : ''}`);
   }
   if (!now) setCard(false);
+  if (flight) { zone = null; setCard(false); ({ chosen, startAt, source, heightOf } = flight); }
   if (scene.on) refreshRows();
   show(); draw(); if (now && !known(now)) try { flightOf(now); show(); draw(); } catch { /* the page says why */ }
   return true;
@@ -275,7 +281,7 @@ async function missionNow() { // the mission file with exactly the numbers that 
 // ---------- 3D ----------
 
 page.target = () => chosen?.p;     // the point that stands out
-page.lead = () => shaping?.b || zone || picked; // the block that stands out
+page.lead = () => shaping?.b || zone || inSight(); // the block that stands out
 page.spots = () => [...(menuFor?.here ? [{ at: menuFor.at, name: '', look: [8, '#fff', '#111', 3] }] : []), ...(conv && !card && !$('p-calc').hidden ? [{ at: conv.at, name: conv.name, look: [7, '#fff', '#111'] }] : []), ...(chosen && !chosen.p ? [{ at: chosen.at, name: chosen.name, look: [7, '#fff', '#111'] }] : []), ...(me ? [{ at: me.at, name: '', look: [8, '#1a73e8', '#fff', 3] }] : [])];
 function flightShown() { return !card && !moving && !shaping && !$('p-fly').hidden && flightNow && trip?.r && trip.b === flightNow.b ? trip.r : null; } // the flight of the Flight tab, while it is on the screen
 let rowsFor = '';                  // which way home the 3D view has
@@ -305,7 +311,7 @@ function solidHere() { // the same part as on the flat map
   toSolid([x - w, y - h, x + w, y + h]);
 }
 $('solid').addEventListener('click', solidHere);
-$('newblock').addEventListener('click', () => editBlock(null));
+$('newblock').addEventListener('click', () => editBlock(null)); $('editfly').addEventListener('click', editFlown);
 $('shapedrop').addEventListener('click', dropCorner);
 $('fuel').addEventListener('click', e => { const f = e.target.closest('[data-battery]'); if (e.target.closest('[data-reverse]')) reverseNow(); else if (f) { battery = battery === +f.dataset.battery ? null : +f.dataset.battery; showFuel(); draw(); } }); // a battery stands out, or all are shown again
 $('kmz').addEventListener('click', missionNow);

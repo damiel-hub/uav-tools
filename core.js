@@ -185,6 +185,12 @@ const pickName = (fields, keys) => { for (const k of keys) for (const f in field
 const DEG = 'degrees'; // coordinate system of KML and most GeoJSON
 const signedArea = ring => ring.reduce((a, [x, y], i) => { const [p, q] = ring[(i + 1) % ring.length]; return a + (x * q - p * y) / 2; }, 0);
 const byName = (a, b) => a.name.localeCompare(b.name, 'en', { numeric: true });
+const groupOf = name => { const p = String(name).match(/^[^\d]*/)[0].replace(/[\s_.-]+$/, '').trim(); return p.length === 1 ? '*' : p.toLowerCase(); }; // 'Pt 12' → pt. Names with a single letter (A1, B2) are the parts of one long river, so they stay together
+const keyOf = p => p.group ? `=${p.group}` : groupOf(p.name); // a group that was given by hand counts before the letters of the name
+function pointGroups(points) { // [{key, label, list, own: given by hand}], in the order of the names
+  const all = new Map(); for (const p of [...points].sort(byName)) { const k = keyOf(p); (all.get(k) || all.set(k, []).get(k)).push(p); }
+  return [...all].map(([key, list]) => { const letter = p => p.name.trim()[0], [a, b] = [list[0], list[list.length - 1]]; return { key, list, own: !!a.group, label: a.group || (key === '*' ? letter(a) === letter(b) ? letter(a) : `${letter(a)}–${letter(b)}` : a.name.match(/^[^\d]*/)[0].replace(/[\s_.-]+$/, '').trim() || 'No name') }; }).sort((a, b) => a.label.localeCompare(b.label, 'en', { numeric: true }));
+}
 
 function projector(crs, all) { // crs: DEG, a projection, or null to guess from the numbers
   if (crs === null) crs = all.every(([x, y]) => Math.abs(x) <= 180 && Math.abs(y) <= 90) ? DEG : proj;

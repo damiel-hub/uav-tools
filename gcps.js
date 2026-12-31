@@ -3,12 +3,7 @@
 
 let morePoints = []; // selected together with `chosen`
 let group = null, chosen = null, titles = {}; // group: the one that is exported, null for all. chosen: the selected point. titles: what stands above the maps in the scrapbook, by group
-const groupOf = name => { const p = String(name).match(/^[^\d]*/)[0].replace(/[\s_.-]+$/, '').trim(); return p.length === 1 ? '*' : p.toLowerCase(); }; // 'Pt 12' → pt. Names with a single letter (A1, B2) are the parts of one long river, so they stay together
-const keyOf = p => p.group ? `=${p.group}` : groupOf(p.name); // a group that was given by hand counts before the letters of the name
-function groups() { // [{key, label, list, own: given by hand}], in the order of the names
-  const all = new Map(); for (const p of [...points].sort(byName)) { const k = keyOf(p); (all.get(k) || all.set(k, []).get(k)).push(p); }
-  return [...all].map(([key, list]) => { const letter = p => p.name.trim()[0], [a, b] = [list[0], list[list.length - 1]]; return { key, list, own: !!a.group, label: a.group || (key === '*' ? letter(a) === letter(b) ? letter(a) : `${letter(a)}–${letter(b)}` : a.name.match(/^[^\d]*/)[0].replace(/[\s_.-]+$/, '').trim() || 'No name') }; }).sort((a, b) => a.label.localeCompare(b.label, 'en', { numeric: true }));
-}
+const groups = () => pointGroups(points);
 const shownPoints = () => groups().filter(g => group === null || g.key === group).flatMap(g => g.list);
 function spacing(list) { // usual distance between one point and the next of the same letters
   const d = list.slice(1).flatMap((p, i) => p.name.match(/^[^\d]*/)[0] === list[i].name.match(/^[^\d]*/)[0] ? [span(p.at, list[i].at)] : []).sort((a, b) => a - b);
@@ -26,7 +21,7 @@ function nextName() { // 'Pt 27' → 'Pt 28'
 }
 function addPoint(at, name = nextName()) { const p = { name, at, file: 'planner', group: likeNext()?.group }; morePoints = []; setPoints([...points, p].sort(byName), p); }
 
-const GHEAD = [['GCP'], ['E (m)'], ['N (m)'], ['EH (m)', 'Ellipsoidal height. Measured where the file has it, otherwise from the DEM and the geoid (≈).'], ['Block'], ['']];
+const GHEAD = [['GCP', 'Groups: select rows, right-click, Group. Drag a row onto a group to put it there, or below the table to take it out.'], ['E (m)'], ['N (m)'], ['EH (m)', 'Ellipsoidal height. Measured where the file has it, otherwise from the DEM and the geoid (≈).'], ['Block'], ['']];
 function showPoints() {
   const all = groups(); if (group !== null && !all.some(g => g.key === group)) group = null; if (!points.includes(chosen)) chosen = points.find(p => p.name === chosen?.name) || null; morePoints = morePoints.filter(p => p !== chosen && points.includes(p));
   const parted = all.length > 1 || !!all[0]?.own, list = all.flatMap(g => g.list), t = $('gtable'), key = all.map(g => `${parted} ${g.key} ${g.label} ${folded.has(`p:${g.key}`)} ${g.list.map(p => p.name).join('\n')}`).join('\n'), some = morePoints.length ? list.filter(p => pointsOn().includes(p)) : list, out = some.filter(p => !blocks.some(b => contains(b, p.at))).length, gap = spacing(some); // with several selected, the numbers are theirs
