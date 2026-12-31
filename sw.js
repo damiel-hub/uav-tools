@@ -1,10 +1,10 @@
 // Keeps the whole app on the device, so it opens without a network.
 // Every version has a cache of its own, and a page gets all its files from one of them: a new page with old programs would be a broken app.
 const NAME = 'uav-tools', FILES = ['index.html', 'field.html', 'style.css', 'egm96.js', 'core.js', 'mission.js', 'geotiff.js', 'data.js', 'shape.js', 'map.js', 'menu.js', 'view3d.js', 'planner.js', 'gcps.js', 'pdf.js', 'pages.js', 'areas.js', 'field.js', 'manifest.json', 'icon.png'];
-const ONE = location.hostname.endsWith('.github.io'); // GitHub gives all files of one version the same time. For ten minutes after a change it may still hand out old ones, so each file is asked for under an address that is new to it
+const ONE = location.hostname.endsWith('.github.io'); // GitHub writes all files of one version within a few seconds. For ten minutes after a change it may still hand out old ones, so each file is asked for under an address that is new to it
 
 const get = async f => { const r = await fetch(`${f}?v=${Date.now()}`, { cache: 'no-store' }); if (!r.ok) throw new Error(f); return r; };
-const madeAt = r => r.headers.get('Last-Modified') || '';
+const madeAt = r => r.headers.get('Last-Modified') || '', same = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) < 60e3; // same: these times belong to one version. Putting up another one takes longer than that
 const versions = async () => (await caches.keys()).filter(n => n.startsWith(`${NAME} `)).sort().reverse();
 async function newest() { // the newest version that is complete: 'version' is written last
   for (const n of await versions()) if (await caches.match('version', { cacheName: n })) return n;
@@ -12,9 +12,9 @@ async function newest() { // the newest version that is complete: 'version' is w
 }
 async function store() { // all files or none: a half-finished update in weak reception must never leave a broken app behind → true when there is a newer version than before
   const first = await get('sw.js'), made = madeAt(first), old = await newest(), text = async n => (await caches.match('version', { cacheName: n })).text();
-  if (ONE && old && await text(old) === made) return false;
+  if (ONE && old && same(await text(old), made)) return false;
   const files = JSON.parse((await first.text()).match(/FILES = (\[.*?\])/)[1].replace(/'/g, '"')); // the list of the newest version, which may have more files than this one
-  const fresh = await Promise.all(files.map(async f => { const r = await get(f); if (ONE && madeAt(r) !== made) throw new Error(`${f} is from another version`); return [f, await r.blob(), r.headers.get('Content-Type') || '']; }));
+  const fresh = await Promise.all(files.map(async f => { const r = await get(f); if (ONE && !same(madeAt(r), made)) throw new Error(`${f} is from another version`); return [f, await r.blob(), r.headers.get('Content-Type') || '']; }));
   const name = `${NAME} ${Date.now()}`, cache = await caches.open(name);
   await Promise.all(fresh.map(([f, body, type]) => cache.put(f, new Response(body, { headers: { 'Content-Type': type } }))));
   await cache.put('version', new Response(made));
