@@ -131,14 +131,14 @@ function photosOn(S, box, flights) { // photos on each of these places, all flig
   return n;
 }
 const shareOn = (block, flights) => { const S = placesOf(spotsIn(block)), n = photosOn(S, block.box, flights); return S.n ? n.reduce((s, v) => s + (v >= ENOUGH - 0.01), 0) / S.n : 0; }; // share (0-1) of a block that is on enough photos
-function photoGrid(flights, [x0, y0, x1, y1], cell) { // the same for a raster of places, from its upper left corner: {w, h, n: photos, 0 without terrain, up: how high above the place the lowest of these flights is (m)}
-  const w = Math.ceil((x1 - x0) / cell), h = Math.ceil((y1 - y0) / cell), n = new Float32Array(w * h), z = new Float32Array(w * h), up = new Float32Array(w * h).fill(Infinity);
+function photoGrid(flights, [x0, y0, x1, y1], cell) { // the same for a raster of places, from its upper left corner: {w, h, n: photos, 0 without terrain, cm: the finest pixel that a photo has there}
+  const w = Math.ceil((x1 - x0) / cell), h = Math.ceil((y1 - y0) / cell), n = new Float32Array(w * h), z = new Float32Array(w * h), cm = new Float32Array(w * h).fill(Infinity);
   for (let j = 0, k = 0; j < h; j++) for (let i = 0; i < w; i++, k++) z[k] = heightAt(x0 + (i + 0.5) * cell, y1 - (j + 0.5) * cell) ?? NaN;
   for (const r of flights) { const far = reachOf(r); if (meets(r, [x0, y0, x1, y1])) eachLine(r, (count, p, q) => {
     const [a, b] = [p[0], q[0]].sort((a, b) => a - b), [c, d] = [p[1], q[1]].sort((a, b) => a - b), i1 = Math.min(w, Math.ceil((b + far - x0) / cell)), j1 = Math.min(h, Math.ceil((y1 - c + far) / cell));
-    for (let j = Math.max(0, Math.floor((y1 - d - far) / cell)); j < j1; j++) for (let i = Math.max(0, Math.floor((a - far - x0) / cell)), k = j * w + i; i < i1; i++, k++) { const v = count(x0 + (i + 0.5) * cell, y1 - (j + 0.5) * cell, z[k]); if (v > 0) { n[k] += v; if (r.h - z[k] < up[k]) up[k] = r.h - z[k]; } }
+    for (let j = Math.max(0, Math.floor((y1 - d - far) / cell)); j < j1; j++) for (let i = Math.max(0, Math.floor((a - far - x0) / cell)), k = j * w + i; i < i1; i++, k++) { const v = count(x0 + (i + 0.5) * cell, y1 - (j + 0.5) * cell, z[k]); if (v > 0) { n[k] += v; cm[k] = Math.min(cm[k], (r.h - z[k]) * r.cm); } }
   }); }
-  return { w, h, n, up };
+  return { w, h, n, cm };
 }
 
 // ---------- fewer flights for the same ground ----------
@@ -147,14 +147,16 @@ function photoGrid(flights, [x0, y0, x1, y1], cell) { // the same for a raster o
 // it, the new outline gets a few metres wider. A single block has nothing to gain: with other lines its edge always gets fewer photos.
 
 const WIDER = [0, 5, 10, 15, 20]; // metres
-async function fewerFlights(list, o, tell = async () => {}) { // list: planned blocks → {list: the same, with neighbours put together (.from: the ones they are made of), why: what kept others apart}. tell: shows how far it is, and says when to stop
+async function fewerFlights(list, all, tell = async () => {}) { // list: planned blocks → {list: the same, with neighbours put together (.from: the ones they are made of), why: what kept others apart}. tell: shows how far it is, and says when to stop
   const first = list, why = new Set(), queue = [], spots = first.map(r => placesOf([...spotsIn(r.block), ...rimOf(r.block, 4)]));
   const need = first.map((r, i) => photosOn(spots[i], r.block.box, first).map(v => Math.min(ENOUGH, v) - 0.05));
   const keeps = ({ a, b }, now) => first.every((r, i) => !meets(a, r.block.box) && !meets(b, r.block.box) || photosOn(spots[i], r.block.box, now).every((v, k) => v >= need[i][k]));
   const wider = e => { // plans the two as one block, with the next wider outline. False when there is none that works and saves time
-    const { a, b } = e, [p, q] = [a.block, b.block], no = text => { why.add(text); return false; };
+    const { a, b } = e, [p, q] = [a.block, b.block], o = optionsOf(all, p), no = text => { why.add(text); return false; };
     if (++e.at === WIDER.length) return no('some places would lose photos');
     if (!e.polys) {
+      if (a.drone !== b.drone || p.heights !== q.heights) return no('they have different drones or height modes');
+      if ((p.group || '') !== (q.group || '')) return no('they are in different groups');
       if (['height', 'side', 'front', 'speed'].some(k => p[k] !== q[k])) return no('they have different numbers set by hand');
       if (Math.max(a.lo, b.lo) > Math.min(a.hi, b.hi)) return no('no height suits both');
       if (a.route.seconds + b.route.seconds > o.air * 60) return no('one battery is not enough');
@@ -163,7 +165,7 @@ async function fewerFlights(list, o, tell = async () => {}) { // list: planned b
     }
     const name = [...a.name.split('+'), ...b.name.split('+')].sort((x, y) => x.localeCompare(y, 'en', { numeric: true })).join('+'), by = WIDER[e.at], n = carry(makeBlock(name, by ? [[grown(e.polys[0][0], by)]] : e.polys, proj), p);
     const from = [...a.from || [a], ...b.from || [b]], starts = from.map(r => r.block.takeoff).filter((s, i, l) => s && l.findIndex(t => t && span(s, t) < 1) === i); // the takeoff points of all of them: one flight has one, and the quickest is taken
-    Object.assign(n, { file: undefined, kept: undefined, told: undefined, dir: undefined, takeoff: undefined });
+    Object.assign(n, { file: undefined, kept: undefined, told: undefined, dir: undefined, rev: undefined, takeoff: undefined });
     let m; try {
       const one = plan(n, o), at = takeoff => { const fly = rth => addMission({ ...one, block: { ...n, takeoff, rth } }, o), r = fly(higher(p.rth, q.rth)); return r.home?.climb < r.home?.need ? fly(undefined) : r; }; // the way of both can need more than what was set by hand
       m = (starts.length ? starts : [undefined]).map(at).reduce((x, y) => !x.home?.error === !y.home?.error ? y.trip.minutes < x.trip.minutes ? y : x : x.home?.error ? y : x);
@@ -175,7 +177,7 @@ async function fewerFlights(list, o, tell = async () => {}) { // list: planned b
     return e.save > two * 0.1; // for less it is not worth a change
   };
   const add = (a, b) => { if (!common(grow(a.block.box, NEXT_TO), b.block.box)) return; const e = { a, b, at: -1 }; if (wider(e)) queue.push(e); };
-  list = list.filter(r => r.route.simple); const rest = first.filter(r => !r.route.simple);
+  const free = r => r.route.simple && r.drone !== 'p4', rest = first.filter(r => !free(r)); list = list.filter(free); // the blocks of a Phantom 4 are small so that it stays in sight
   for (const [i, a] of list.entries()) { if (await tell(`${i + 1} of ${list.length}`)) break; for (const b of list.slice(i + 1)) add(a, b); }
   while (queue.length) {
     queue.sort((p, q) => q.save - p.save);

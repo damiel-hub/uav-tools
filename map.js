@@ -9,7 +9,7 @@ const ICONS = { // drawn on 24 x 24
   photo: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.3" cy="10" r="1.7"/><path d="M21 16.5l-5.2-5.2L8 19"/>', terrain: '<path d="M2.5 19L9 7l4 7 2.6-4.2L21.5 19z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', all: '<rect x="3.5" y="3.5" width="17" height="17" rx="2" stroke-dasharray="3.2 3"/><path d="M8 15.5l2-7 6 1.5 .5 5z"/>', target: '<circle cx="12" cy="12" r="6.5"/><path d="M12 2.5v4.6M12 16.9v4.6M2.5 12h4.6M16.9 12h4.6"/>',
   undo: '<path d="M8.5 5L4 9.5 8.5 14"/><path d="M4 9.5h10a5.5 5.5 0 0 1 0 11h-3"/>', side: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M9.5 4.5v15M6 8.5h.6M6 11.5h.6"/>', more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/>', copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>',
-  layers: '<path d="M12 3.5l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5M3 16.5l9 5 9-5"/>', up: '<path d="M6 14.5l6-6 6 6"/>', down: '<path d="M6 9.5l6 6 6-6"/>',
+  layers: '<path d="M12 3.5l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5M3 16.5l9 5 9-5"/>', grip: '<path d="M5 8.5h14M5 12h14M5 15.5h14"/>',
   north: '<path d="M12 3l4.2 9H7.8z" fill="#c0151b" stroke="#c0151b"/><path d="M12 21l4.2-9H7.8z" fill="#a9afb6" stroke="#a9afb6"/>',
   ahead: '<path d="M12 9.5l4.6 11.2L12 18l-4.6 2.7z"/><path d="M5 8.5a8.6 8.6 0 0 1 14 0"/><path d="M12 2.4v2"/>',
   me: '<path d="M20.5 3.5L3.5 10.6l7 2.9 2.9 7z"/>', wide: '<path d="M7 14l5 5 5-5M7 10l5-5 5 5"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -17,6 +17,7 @@ const ICONS = { // drawn on 24 x 24
   back: '<path d="M8.5 5L4 9.5 8.5 14"/><path d="M4 9.5h10a5.5 5.5 0 0 1 0 11h-3"/>',
   here: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.6" fill="currentColor"/>', points: '<path d="M12 21.5s-6.8-6.4-6.8-11.7a6.8 6.8 0 0 1 13.6 0c0 5.3-6.8 11.7-6.8 11.7z"/><circle cx="12" cy="9.8" r="2.3" fill="currentColor"/>',
   drone: '<rect x="9" y="9.5" width="6" height="5" rx="1.5" fill="currentColor"/><path d="M9.3 10L6 6.8M14.7 10L18 6.8M9.3 14L6 17.2M14.7 14l3.3 3.2"/><circle cx="5.2" cy="6" r="2.9"/><circle cx="18.8" cy="6" r="2.9"/><circle cx="5.2" cy="18" r="2.9"/><circle cx="18.8" cy="18" r="2.9"/>', swap: '<path d="M4 8.5h15M15 4.5l4 4-4 4M20 15.5H5M9 11.5l-4 4 4 4"/>',
+  gear: '<circle cx="12" cy="12" r="2.9"/><path d="M10.3 5.2L10.5 2.5L13.5 2.5L13.7 5.2L15.6 6.0L17.6 4.2L19.8 6.4L18.0 8.4L18.8 10.3L21.5 10.5L21.5 13.5L18.8 13.7L18.0 15.6L19.8 17.6L17.6 19.8L15.6 18.0L13.7 18.8L13.5 21.5L10.5 21.5L10.3 18.8L8.4 18.0L6.4 19.8L4.2 17.6L6.0 15.6L5.2 13.7L2.5 13.5L2.5 10.5L5.2 10.3L6.0 8.4L4.2 6.4L6.4 4.2L8.4 6.0z"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6h.01" stroke-width="2.4"/>',
   pin: '<path d="M12 21.5s-6.8-6.4-6.8-11.7a6.8 6.8 0 0 1 13.6 0c0 5.3-6.8 11.7-6.8 11.7z"/><path d="M12 6.8v6M9 9.8h6"/>', edit: '<path d="M4 20l1-4.2L16.3 4.5l3.2 3.2L8.2 19z"/><path d="M14 6.8l3.2 3.2"/>', trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10.3 10.5v5.5M13.7 10.5v5.5"/>',
   share: '<circle cx="6" cy="12" r="2.5"/><circle cx="17.5" cy="5.5" r="2.5"/><circle cx="17.5" cy="18.5" r="2.5"/><path d="M8.2 10.8l7.1-4M8.2 13.2l7.1 4"/>', move: '<path d="M12 3v18M3 12h18M9.5 5.5L12 3l2.5 2.5M9.5 18.5L12 21l2.5-2.5M5.5 9.5L3 12l2.5 2.5M18.5 9.5L21 12l-2.5 2.5"/>',
@@ -114,7 +115,7 @@ function turned2d(paint) { ctx.save(); ctx.translate(canvas.width / 2, canvas.he
 const dpr = () => Math.min(2, devicePixelRatio || 1);
 const world = e => { const b = canvas.getBoundingClientRect(), k = canvas.width / b.width; return unscr((e.clientX - b.left) * k, (e.clientY - b.top) * k); };
 const pixels = (a, b) => page.solid ? page.solid.pixels(a, b) : Math.hypot(a[0] - b[0], a[1] - b[1]) * view.s / dpr(); // apart on screen, in CSS pixels
-const extent = () => { const list = [G && [G.x0, G.y1 - G.h * G.cell, G.x0 + G.w * G.cell, G.y1], photos && [photos.all[0], photos.all[1] - photos.all[3], photos.all[0] + photos.all[2], photos.all[1]], ...wides.map(wideBox), ...blocks.map(b => b.box), ...points.map(p => [...p.at, ...p.at])].filter(Boolean); return list.length ? join(list) : null; };
+const extent = () => { const list = [G && [G.x0, G.y1 - G.h * G.cell, G.x0 + G.w * G.cell, G.y1], ...photos.map(p => [p.all[0], p.all[1] - p.all[3], p.all[0] + p.all[2], p.all[1]]), ...wides.map(wideBox), ...blocks.map(b => b.box), ...points.map(p => [...p.at, ...p.at])].filter(Boolean); return list.length ? join(list) : null; };
 const inMap = ([x, y]) => { const e = extent(); return !!e && x > e[0] - 500 && x < e[2] + 500 && y > e[1] - 500 && y < e[3] + 500; };
 
 const shade = document.createElement('canvas'), pen = shade.getContext('2d');
@@ -155,17 +156,93 @@ function picture(data) {
   unpacked.set(data, p);
   return p.img;
 }
-function drawPhotos() { // coarse first, fine on top: while the fine one loads, the coarse one shows
-  if (!photos || !showPhoto) return;
+let tilesOn = 0; // tiles that this picture of the map needs
+function drawPhotos(list = photos) { // the lower photo first. Of each, coarse first and fine on top: while the fine one loads, the coarse one shows
+  if (!showPhoto) return;
   const ends = [[0, 0], [canvas.width, 0], [0, canvas.height], [canvas.width, canvas.height]].map(p => unscr(...p)), [a, c] = [Math.min(...ends.map(p => p[0])), Math.max(...ends.map(p => p[0]))], [b, d] = [Math.min(...ends.map(p => p[1])), Math.max(...ends.map(p => p[1]))];
-  const need = [...(photos.all?.[4] ? [photos.all] : []), ...photos.levels.filter(l => view.s >= 0.375 / l.res).flatMap(({ size: s, tiles }) => tiles.filter(([x, y]) => x < c && x + s > a && y > b && y - s < d).map(([x, y, t]) => [x, y, s, s, t]))];
+  const need = list.filter(p => !p.off).reverse().flatMap(p => [...(p.all?.[4] ? [p.all] : []), ...p.levels.filter(l => view.s >= 0.375 / l.res).flatMap(({ size: s, tiles }) => tiles.filter(([x, y]) => x < c && x + s > a && y > b && y - s < d).map(([x, y, t]) => [x, y, s, s, t]))]);
   turned2d(() => { for (const [x, y, w, h, data] of need) { const img = picture(data); if (img) ctx.drawImage(img, sx(x), sy(y), w * view.s + 0.6, h * view.s + 0.6); } });
-  for (const [data, p] of unpacked) { if (unpacked.size <= Math.max(24, need.length)) break; p.img?.close(); unpacked.delete(data); }
+  tilesOn += need.length; if (list === photos) tidyPhotos();
 }
+function tidyPhotos() { for (const [data, p] of unpacked) { if (unpacked.size <= Math.max(24, tilesOn)) break; p.img?.close(); unpacked.delete(data); } tilesOn = 0; }
+
+// ---------- satellite pictures ----------
+// The only thing that is fetched from another site, and only while it is switched on.
+
+const sat = { on: false, at: 999 }; // in the planner: how many photos lie above it
+const SOURCES = [ // the first one that covers the middle of the map
+  { in: (lon, lat) => lon > 118 && lon < 122.3 && lat > 21.7 && lat < 26.5, max: 19, name: '© NLSC, Taiwan', url: (z, x, y) => `https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/${z}/${y}/${x}` },
+  { in: () => true, max: 18, name: '© Esri, Maxar, Earthstar Geographics', url: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}` },
+];
+const satSeen = new Map(); // pictures by address, the ones used last at the end
+function satTile(url, fetchIt) {
+  let t = satSeen.get(url);
+  if (t && !(t.failed && fetchIt && Date.now() - t.failed > 15000)) { satSeen.delete(url); satSeen.set(url, t); return t.ok ? t.img : null; }
+  if (!fetchIt || navigator.onLine === false) return null;
+  t = { img: new Image(), ok: false }; satSeen.set(url, t);
+  t.img.onload = () => { t.ok = true; draw(); }; t.img.onerror = () => { t.failed = Date.now(); }; t.img.referrerPolicy = 'no-referrer'; t.img.src = url;
+  return null;
+}
+function drawSatellite() {
+  const W = canvas.width, H = canvas.height, at = (px, py) => proj.toLonLat(...unscr(px, py)), [lon, lat] = at(W / 2, H / 2), src = SOURCES.find(s => s.in(lon, lat));
+  const z = Math.max(3, Math.min(src.max, Math.round(Math.log2(156543.034 * Math.cos(lat * RAD) * view.s) - 0.3))), n = 2 ** z;
+  const X = l => (l + 180) / 360 * n, Y = l => (1 - Math.asinh(Math.tan(l * RAD)) / Math.PI) / 2 * n, L = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) / RAD, corner = (x, y) => { return scr(proj.fromLonLat(x / n * 360 - 180, L(y))); };
+  const c = [at(0, 0), at(W, 0), at(0, H), at(W, H)], xs = c.map(p => X(p[0])), ys = c.map(p => Y(p[1])), x0 = Math.floor(Math.min(...xs)), x1 = Math.floor(Math.max(...xs)), y0 = Math.max(0, Math.floor(Math.min(...ys))), y1 = Math.min(n - 1, Math.floor(Math.max(...ys)));
+  if (!Number.isFinite(x0 + x1 + y0 + y1) || (x1 - x0 + 1) * (y1 - y0 + 1) > 150) return;
+  let any = false;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    let img = satTile(src.url(z, x, y), true), k = 0;
+    while (!img && k < 4 && z - k > 3) { k++; img = satTile(src.url(z - k, x >> k, y >> k), false); } // while it loads, a part of a coarser one
+    if (!img) continue;
+    const q = 256 >> k, m = z < 9 ? 8 : z < 12 ? 4 : 1, e = 1 / m; any = true; // far out a picture covers so much ground that it bends: draw it in pieces, or there are gaps
+    for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+      const p = corner(x + i * e, y + j * e), r = corner(x + (i + 1) * e, y + j * e), d = corner(x + i * e, y + (j + 1) * e), w = 256 * e;
+      ctx.setTransform((r[0] - p[0]) / w, (r[1] - p[1]) / w, (d[0] - p[0]) / w, (d[1] - p[1]) / w, p[0], p[1]);
+      ctx.drawImage(img, (x - (x >> k << k) + i * e) * q, (y - (y >> k << k) + j * e) * q, q * e, q * e, 0, 0, w + 0.6, w + 0.6);
+    }
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (const url of satSeen.keys()) { if (satSeen.size <= 220) break; satSeen.delete(url); }
+  if (any) return src.name;
+}
+
+// ---------- lists that are put in order by dragging ----------
+
+function dragRows(box, moved) { // a row (.lay) is moved by its grip ([data-grip]): with the mouse, a finger, or the arrow keys. moved(list, from, to, finish): finish() puts the rows back when nothing changed
+  let l = null; const rowsOf = row => [...row.parentElement.children].filter(r => r.matches('.lay'));
+  box.addEventListener('pointerdown', e => {
+    const g = e.target.closest('[data-grip]'); if (!g || l || e.button) return;
+    const row = g.closest('.lay'), rows = rowsOf(row), i = rows.indexOf(row);
+    l = { i, to: i, y: e.clientY, h: row.offsetHeight, id: e.pointerId, row, rows }; g.setPointerCapture(e.pointerId); row.classList.add('lifted');
+  });
+  box.addEventListener('pointermove', e => {
+    if (!l || e.pointerId !== l.id) return;
+    const { rows, row, i, h } = l, last = rows[rows.length - 1], dy = Math.max(rows[0].offsetTop - row.offsetTop, Math.min(last.offsetTop + last.offsetHeight - row.offsetTop - h, e.clientY - l.y));
+    const top = row.offsetTop + dy, mid = r => r.offsetTop + r.offsetHeight / 2;
+    l.to = rows.filter((r, j) => j < i ? top >= mid(r) : j > i && top + h > mid(r)).length; // how many lie above it now
+    row.style.transform = `translateY(${dy}px)`;
+    rows.forEach((r, j) => { if (j !== i) r.style.transform = j > i && j <= l.to ? `translateY(${-h}px)` : j < i && j >= l.to ? `translateY(${h}px)` : ''; });
+  });
+  const drop = e => { const d = l; if (!d || e.pointerId !== d.id) return; l = null; const list = d.row.parentElement; for (const r of d.rows) { r.style.transform = ''; r.classList.remove('lifted'); } if (e.type === 'pointerup' && d.to !== d.i) moved(list, d.i, d.to); };
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) box.addEventListener(t, drop);
+  box.addEventListener('keydown', e => {
+    const g = e.target.closest('[data-grip]'), by = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (!g || !by || l) return;
+    const row = g.closest('.lay'), i = rowsOf(row).indexOf(row), id = g.dataset.grip; e.preventDefault(); if (!rowsOf(row)[i + by]) return;
+    moved(row.parentElement, i, i + by); [...box.querySelectorAll('[data-grip]')].find(q => q.dataset.grip === id)?.focus();
+  });
+  return { get on() { return !!l; } };
+}
+const moveIn = (list, from, to) => { const out = [...list]; out.splice(to, 0, ...out.splice(from, 1)); return out; };
 
 let queued = false;
 function draw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; taken.length = 0; if (canvas.width && canvas.height) page.paint(dpr()); }); } }
-function drawBase() { if (page.base) return page.base(); $('layer').hidden = !photos || !G; ctx.imageSmoothingEnabled = true; hillshade(); drawPhotos(); ctx.imageSmoothingEnabled = false; }
+function drawBase() {
+  if (page.base) return page.base();
+  $('layer').hidden = !G || !sat.on && !photos.some(p => !p.off); ctx.imageSmoothingEnabled = true; hillshade();
+  let credit = ''; const at = Math.min(sat.at, photos.length);
+  drawPhotos(photos.slice(at)); if (sat.on && showPhoto && proj) credit = drawSatellite() || ''; drawPhotos(photos.slice(0, at)); tidyPhotos();
+  ctx.imageSmoothingEnabled = false; $('credit').hidden = !credit; $('credit').textContent = credit;
+}
 
 const taken = []; // where labels were drawn in this picture, for those that can stay away
 function label(s, x, y, size = 13, align = 'center') {
@@ -179,6 +256,43 @@ function dot(x, y, radius, fill, edge = '#fff', width = 2.5) {
   if (fill) { ctx.fillStyle = fill; ctx.fill(); }
   ctx.lineWidth = width * dpr(); ctx.strokeStyle = edge; ctx.stroke();
 }
+const OUT = '#0a9a5c', BACK = '#e8590c'; // the way to the first line, and the way home
+const LINES = ['#0b4f94', '#a21fc4'];           // the flight lines of the first battery, the second one, and so on in turn
+let battery = null;                // the battery that stands out, on the bar and on the map: 0 is the first one
+const oneOf = t => battery !== null && battery < t.each.length && t.each.length > 1 ? battery : null; // the same, if this flight has it
+function minutesOf(list, air, open) { // what the batteries of a list spend their minutes on, as the pieces of a bar: [colour, name, minutes, as text]
+  const sum = of => list.reduce((s, x) => s + of.reduce((s, i) => s + x.five[i], 0), 0) / 60, pieces = PARTS.map(([kind, name, of]) => [kind, name, sum(of), open && kind === 'go' ? '?' : sum(of).toFixed(1)]), left = Math.max(0, air * list.length - sum([0, 1, 2, 3, 4]));
+  return [...pieces, ['left', 'Left', left, open ? '?' : left.toFixed(1)]];
+}
+const legendOf = pieces => `<ul class="legend">${pieces.map(([kind, name, , text]) => `<li class="${kind}">${name} <b>${text}</b>${kind === 'left' ? ' min' : ''}</li>`).join('')}</ul>`;
+const spent = (x, open) => `${open ? '≥\u00a0' : ''}${(x.five.reduce((s, v) => s + v, 0) / 60).toFixed(1)} min`;
+function powerBar(t, air) { // a bar as long as a battery, with its minutes below. When one battery is not enough, the bar breaks where the next one begins. air: minutes of one battery
+  const on = oneOf(t), meter = x => `<div class="meter">${minutesOf([x], air, t.open).filter(p => p[2] > 0.05).map(([kind, , v]) => `<i class="${kind}" style="flex:${v.toFixed(3)}"></i>`).join('')}</div>`;
+  if (t.each.length < 2) return meter(t.each[0]) + legendOf(minutesOf(t.each, air, t.open));
+  return `<div class="meters">${t.each.map((x, i) => `<div role="button" tabindex="0" data-battery="${i}" data-tip="=battery" aria-label="Battery ${i + 1}, ${spent(x, t.open)}"${on === null || on === i ? '' : ' class="off"'}>${meter(x)}</div>`).join('')}</div>${on === null ? '' : `<p class="which"><strong>Battery ${on + 1}</strong> ${spent(t.each[on], t.open)}, ${linesOf(t, on)}</p>`}${legendOf(minutesOf(on === null ? t.each : [t.each[on]], air, t.open))}`;
+}
+const linesOf = (t, i) => { const [a, b] = t.each[i].lines; return `${a === b ? `line ${a}` : `lines ${a} to ${b}`} of ${t.each[t.each.length - 1].lines[1]}`; };
+function drawFlight(at, r, u) { // the flight lines of a block and, from its takeoff point, the ways out and back, each in its colour, with an arrow and its name. A second battery flies out to where the first one stopped
+  const each = at && r.trip.each.length ? r.trip.each : [{ pts: r.route.pts }], many = each.length > 1, on = at ? oneOf(r.trip) : null, seen = i => on === null || on === i, side = many ? 4 * u : 0, names = [];
+  const line = (pts, wide, col) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.lineJoin = 'round'; ctx.lineWidth = wide * u; ctx.strokeStyle = col; ctx.stroke(); };
+  each.forEach((x, i) => { const pts = x.pts.map(p => scr(p)); ctx.globalAlpha = seen(i) ? 1 : 0.3; if (seen(i)) line(pts, 3.4, 'rgba(255,255,255,.85)'); line(pts, seen(i) && many ? 2 : 1.5, LINES[i % 2]); ctx.globalAlpha = 1; });
+  for (const s of r.route.pieces) line(s.map(p => scr(p)), 5, '#e0252b');
+  if (!at) return spot(r.route.pts[0], 5, LINES[0]);
+  each.forEach(({ pts }, i) => {
+    if (seen(i)) for (const [a, b, col, name] of [[at, pts[0], OUT, 'Out'], [pts[pts.length - 1], at, BACK, 'Back']]) {
+      const [x, y] = scr(a), [X, Y] = scr(b), long = Math.hypot(X - x, Y - y), dx = (y - Y) / (long || 1) * side, dy = (X - x) / (long || 1) * side, p = [x + dx, y + dy], q = [X + dx, Y + dy]; // each on its right-hand side, so that home from a break and out to it lie side by side
+      line([p, q], 7, '#fff'); line([p, q], 4, col); if (long < 26 * u) continue;
+      ctx.save(); ctx.translate((p[0] + q[0]) / 2, (p[1] + q[1]) / 2); ctx.rotate(Math.atan2(Y - y, X - x)); if (many) ctx.translate(16 * u, 0); ctx.beginPath(); ctx.moveTo(11 * u, 0); ctx.lineTo(-7 * u, 8 * u); ctx.lineTo(-7 * u, -8 * u); ctx.closePath(); ctx.lineWidth = 2 * u; ctx.strokeStyle = '#fff'; ctx.fillStyle = col; ctx.stroke(); ctx.fill(); ctx.restore();
+      if (long > 90 * u) names.push([many ? `${name} ${i + 1}` : name, x + (X - x) * 0.3, y + (Y - y) * 0.3 - 8 * u, 14]);
+    }
+  });
+  each.forEach(({ pts }, i) => { // where a battery begins green, where it ends orange
+    const end = pts[pts.length - 1]; if (seen(i)) spot(end, i < each.length - 1 ? 9 : 6, BACK);
+    if (seen(i)) spot(pts[0], i && on === null ? 4.5 : 6, OUT, '#fff', i && on === null ? 1.5 : 2.5);
+    if (i && (seen(i) || on === i - 1)) names.push([`Battery ${i + 1}`, scr(pts[0])[0], scr(pts[0])[1] - 14 * u, 14]);
+  });
+  for (const [text, x, y, size] of names.reverse()) { ctx.font = `600 ${size * u}px system-ui`; const w = ctx.measureText(text).width / 2; if (!many || !taken.some(t => t[0] < x + w && t[2] > x - w && t[1] < y + 3 * u && t[3] > y - size * u)) label(text, x, y, size); } // over all lines, the breaks first
+}
 function dashed(a, b, wide = 2.5) {
   const u = dpr();
   ctx.beginPath(); ctx.moveTo(...scr(a)); ctx.lineTo(...scr(b)); ctx.setLineDash([8 * u, 6 * u]);
@@ -188,12 +302,13 @@ function dashed(a, b, wide = 2.5) {
 function drawBlocks(strong) { // the strong ones are drawn last, so nothing covers them
   const u = dpr(), bold = b => strong.includes(b);
   for (const b of [...blocks].sort((a, c) => bold(a) - bold(c))) {
+    if (page.hides?.(b) && !bold(b)) continue;
     ctx.beginPath();
     for (const ring of b.polys.flat()) ring.forEach((p, i) => i ? ctx.lineTo(...scr(p)) : ctx.moveTo(...scr(p)));
     ctx.lineJoin = 'round'; ctx.lineWidth = (bold(b) ? 6 : 4) * u; ctx.strokeStyle = '#fff'; ctx.stroke();
     ctx.lineWidth = (bold(b) ? 3.5 : 1.8) * u; ctx.strokeStyle = '#0b4f94'; ctx.stroke();
   }
-  for (const b of blocks) if (bold(b) || (b.box[2] - b.box[0]) * view.s > 60 * u) { const p = b.polys.flat(2).map(scr), xs = p.map(q => q[0]); label(b.name, (Math.min(...xs) + Math.max(...xs)) / 2, Math.min(...p.map(q => q[1])) - 7 * u, bold(b) ? 15 : 13); }
+  for (const b of blocks) if (bold(b) || !page.hides?.(b) && (b.box[2] - b.box[0]) * view.s > 60 * u) { const p = b.polys.flat(2).map(scr), xs = p.map(q => q[0]); label(b.name, (Math.min(...xs) + Math.max(...xs)) / 2, Math.min(...p.map(q => q[1])) - 7 * u, bold(b) ? 15 : 13); }
 }
 function redLayer(r) { // cells too close to the ground, as a small picture that is stretched over the map
   const c = document.createElement('canvas'), g = c.getContext('2d');
@@ -212,7 +327,7 @@ const nameList = list => list.length > 3 ? `${list.slice(0, 2).map(b => b.name).
 const takeoffName = s => `Takeoff ${s.list.length === blocks.length && s.list.length > 1 ? 'for all' : nameList(s.list)}`;
 function drawPoints(target, all) { // all: with their names, as far as there is room
   const u = dpr();
-  for (const p of points) { const [X, Y] = scr(p.at); spot(p.at, p === target ? 8 : 5, p.mark ? '#d81b7a' : p.start ? '#111' : '#ffe14d', p.mark || p.start ? '#fff' : '#111', p === target ? 3 : 1.5); if (p === target || view.s > 0.18 * u || all && !taken.some(t => t[0] < X + 40 * u && t[2] > X + 6 * u && t[1] < Y && t[3] > Y - 16 * u)) label(p.name, X + 9 * u, Y - 6 * u, p === target ? 15 : 13, 'left'); }
+  for (const p of points) { if (page.hides?.(p) && p !== target) continue; const [X, Y] = scr(p.at); spot(p.at, p === target ? 8 : 5, p.mark ? '#d81b7a' : p.start ? '#111' : '#ffe14d', p.mark || p.start ? '#fff' : '#111', p === target ? 3 : 1.5); if (p === target || view.s > 0.18 * u || all && !taken.some(t => t[0] < X + 40 * u && t[2] > X + 6 * u && t[1] < Y && t[3] > Y - 16 * u)) label(p.name, X + 9 * u, Y - 6 * u, p === target ? 15 : 13, 'left'); }
 }
 function drawConv(named = true) { if (conv && !$('p-conv').hidden) { spot(conv.at, 7, '#fff', '#111'); if (named) { const [x, y] = scr(conv.at); label(conv.name || 'This position', x, y - 13 * dpr()); } } }
 function drawScale() { // north is up
@@ -262,10 +377,10 @@ function readout(at) {
   if (box.offsetHeight !== high) draw(); // the scale bar stands on top of it
 }
 $('readout').addEventListener('click', () => { inDegrees = !inDegrees; try { localStorage.setItem('uav-readout', inDegrees ? 'wgs84' : ''); } catch { /* private window */ } if (lastAt) readout(lastAt); });
-function tap(at, on) { // on: a block hit in the 3D view
+function tap(at, on, more) { // on: a block hit in the 3D view. more: Shift or Ctrl was held
   readout(at);
-  const p = points.map(p => ({ p, d: pixels(p.at, at) })).sort((a, b) => a.d - b.d)[0], near = p?.d < 22 ? p.p : null;
-  if ($('p-conv')?.hidden ?? true) return page.tap(at, near, on);
+  const p = points.filter(p => !page.hides?.(p)).map(p => ({ p, d: pixels(p.at, at) })).sort((a, b) => a.d - b.d)[0], near = p?.d < 22 ? p.p : null;
+  if ($('p-conv')?.hidden ?? true) return page.tap(at, near, on, more);
   conv = near || { at }; showConvert(); // with the Convert tab open, every tap is a position to convert
 }
 
@@ -302,7 +417,7 @@ for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type,
   if (view.r) { if (twist?.on && Math.abs(view.r) < 0.13) turnTo(0); else draw(); } // nearly north: north. And the terrain in full detail again
   if (twist) twist.on = false;
   if (fingers.size) return;
-  if (held) { held = false; page.drop(moved > 2 && type === 'pointerup'); } else if (type === 'pointerup' && moved <= 6) tap(world(e));
+  if (held) { held = false; page.drop(moved > 2 && type === 'pointerup'); } else if (type === 'pointerup' && moved <= 6) tap(world(e), undefined, e.shiftKey || e.ctrlKey || e.metaKey);
 });
 canvas.addEventListener('wheel', e => { e.preventDefault(); if (!page.solid) zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), world(e)); }, { passive: false });
 $('zall').addEventListener('click', () => fit());

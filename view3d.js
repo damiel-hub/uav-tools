@@ -144,8 +144,14 @@ const scene = (() => {
   function wantPhoto(v) { // keeps a sharp picture of the ground around the point the camera looks at
     if (pics.of !== photos) {
       for (const s of [...pics.list, pics.all]) if (s?.tex) gl.deleteTexture(s.tex);
-      const p = pics = { of: photos, all: null, list: (photos?.levels || []).map(l => ({ l, tex: null, box: [0, 0, 0, 0], at: null, busy: false })).sort((a, b) => a.l.res - b.l.res) };
-      if (photos?.all?.[4]) { const [x, y, w, h, data] = photos.all; createImageBitmap(data).then(img => { if (p === pics) { p.all = { tex: picture(img), box: [x - G.x0, y - G.y1, 1 / w, 1 / h] }; draw(); } img.close(); }).catch(() => {}); }
+      const up = photos.filter(p => !p.off).reverse(), fine = Math.min(...up.flatMap(p => p.levels.map(l => l.res))), best = (p, res) => [...p.levels].sort((a, b) => b.res - a.res).find(l => l.res <= res * 1.01) || p.levels.reduce((a, b) => b.res < a.res ? b : a); // the lowest photo first
+      const p = pics = { of: photos, all: null, list: (up.length ? [fine, ...(fine <= 0.5 ? [1] : [])] : []).map(res => ({ l: { res, from: up.map(p => best(p, res)) }, tex: null, box: [0, 0, 0, 0], at: null, busy: false })) };
+      const small = up.filter(p => p.all?.[4]).map(p => p.all);
+      if (small.length) (async () => { // all of them together, coarse, for what lies further away
+        const [a, b, c, d] = join(small.map(([x, y, w, h]) => [x, y - h, x + w, y])), k = Math.min(2048, most) / Math.max(c - a, d - b), can = new OffscreenCanvas(Math.ceil((c - a) * k), Math.ceil((d - b) * k)), g = can.getContext('2d');
+        for (const [x, y, w, h, data] of small) { const img = await createImageBitmap(data); g.drawImage(img, (x - a) * k, (d - y) * k, w * k, h * k); img.close(); }
+        if (p === pics) { p.all = { tex: picture(can), box: [a - G.x0, d - G.y1, 1 / (c - a), 1 / (d - b)] }; draw(); }
+      })().catch(() => {});
     }
     if (!showPhoto) return;
     for (const [i, s] of pics.list.entries()) {
@@ -156,8 +162,8 @@ const scene = (() => {
     }
   }
   async function drawSheet(s, side, p) {
-    const { res, size, tiles } = s.l, at = [cam.x, cam.y], x0 = Math.round((at[0] + G.x0 - side / 2) / res) * res, y1 = Math.round((at[1] + G.y1 + side / 2) / res) * res, box = [x0 - G.x0, y1 - G.y1, 1 / side, 1 / side], can = new OffscreenCanvas(side / res, side / res), g = can.getContext('2d'), n = size / res;
-    await Promise.all(tiles.filter(([x, y]) => x < x0 + side && x + size > x0 && y > y1 - side && y - size < y1).map(async ([x, y, data]) => { const img = await createImageBitmap(data); g.drawImage(img, (x - x0) / res, (y1 - y) / res, n, n); img.close(); }));
+    const { res, from } = s.l, at = [cam.x, cam.y], x0 = Math.round((at[0] + G.x0 - side / 2) / res) * res, y1 = Math.round((at[1] + G.y1 + side / 2) / res) * res, box = [x0 - G.x0, y1 - G.y1, 1 / side, 1 / side], can = new OffscreenCanvas(side / res, side / res), g = can.getContext('2d');
+    for (const { size, tiles } of from) await Promise.all(tiles.filter(([x, y]) => x < x0 + side && x + size > x0 && y > y1 - side && y - size < y1).map(async ([x, y, data]) => { const img = await createImageBitmap(data); g.drawImage(img, (x - x0) / res, (y1 - y) / res, size / res, size / res); img.close(); }));
     if (p === pics) { s.tex = picture(can, s.tex); s.box = box; s.at = at; }
     can.width = can.height = 1;
   }
@@ -177,14 +183,17 @@ const scene = (() => {
     skins.set(r.block, s);
     return s;
   }
+  const legsOf = r => (r.from || r.block.takeoff) && r.home && !r.home.error && r.trip.each.length ? r.trip.each : [{ pts: r.route.pts }]; // the flight lines, battery by battery
+  const waysOf = r => legsOf(r).flatMap(({ pts }, i, all) => oneOf(r.trip) !== null && oneOf(r.trip) !== i ? [] : [[pts[0], 'Out', OUT], [pts[pts.length - 1], 'Back', BACK]].map(([p, name, col]) => [p, all.length > 1 ? `${name} ${i + 1}` : name, col])); // the ways out and back that are shown: [where they meet the lines, name, colour]
   function build() {
     const walls = [], under = [], lines = [], over = [], parts = [], mission = checks.find(c => c.m.name === shown), blue = '#0b4f94';
-    const put = (list, a, b, hex, wide, solid = 1) => list.push(...a, ...b, ...rgba(hex, solid), wide), path = (pts, hex, wide) => { for (let i = 1; i < pts.length; i++) { put(under, pts[i - 1], pts[i], '#ffffff', wide + 2.4, 0.9); put(lines, pts[i - 1], pts[i], hex, wide); } };
+    const put = (list, a, b, hex, wide, solid = 1) => list.push(...a, ...b, ...rgba(hex, solid), wide), path = (pts, hex, wide, faint) => { for (let i = 1; i < pts.length; i++) { if (!faint) put(under, pts[i - 1], pts[i], '#ffffff', wide + 2.4, 0.9); put(lines, pts[i - 1], pts[i], hex, wide, faint ? 0.3 : 1); } };
     for (const [b, s] of skins) if (!rows.some(r => r.block === b)) { gl.deleteTexture(s.tex); skins.delete(b); }
     for (const r of rows) {
-      const strong = r.block === lead(), from = walls.length / 7;
+      if (page.hides?.(r.block) && r.block !== lead()) continue;
+      const strong = r.block === lead(), bold = strong || !!page.also?.().includes(r.block), from = walls.length / 7;
       for (const ring of r.block.polys.flat()) {
-        path(ring.map(p => place(p, r.h)), strong ? '#0b4f94' : '#3d78b0', strong ? 3 : 1.8);
+        path(ring.map(p => place(p, r.h)), bold ? '#0b4f94' : '#3d78b0', bold ? 3 : 1.8);
         for (let i = 1; i < ring.length; i++) { // the wall from the block's edge down to the ground, or up to it in red where the ground is higher
           const [a, b] = [ring[i - 1], ring[i]], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4)), foot = Array.from({ length: n + 1 }, (_, k) => { const p = place([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n], 0), g = groundAt(p[0], p[1]); return [p[0], p[1], g ?? r.h]; });
           const g0 = foot[0][2]; put(lines, place(a, r.h), foot[0], g0 > r.h ? '#e0252b' : blue, 1.3, strong ? 0.8 : 0.4);
@@ -194,16 +203,16 @@ const scene = (() => {
           }
         }
       }
-      parts.push({ r, strong, from, n: walls.length / 7 - from, skin: skinOf(r, strong), mid: place(middle(r.block), r.h) });
+      parts.push({ r, strong, from, n: walls.length / 7 - from, skin: skinOf(r, bold), mid: place(middle(r.block), r.h) });
       if (strong && r.home && !r.home.error) { // the way there and the way home, at the RTH altitude
-        const { z, climb } = r.home, up = z + climb, t = r.from || r.block.takeoff, [out, back] = r.from ? [OUT, BACK] : ['#111111', '#111111'], wide = r.from ? 3.4 : 2.2, [a, b] = [r.route.pts[0], r.route.pts[r.route.pts.length - 1]];
-        path([place(a, r.h), place(a, up), place(t, up), place(t, z)], out, wide); path([place(b, r.h), place(b, up), place(t, up)], back, wide);
+        const { z, climb } = r.home, up = z + climb, t = r.from || r.block.takeoff;
+        for (const [p, , col] of waysOf(r)) { const [from, to] = col === OUT ? [t, p] : [p, t], side = r.trip.each.length > 1 ? 5 / (span(from, to) || 1) : 0, by = ([x, y]) => place([x + (to[1] - from[1]) * side, y - (to[0] - from[0]) * side], up); path([place(p, r.h), by(p), by(t), place(t, z)], col, 3.4); } // home from a break and out to it: side by side
       }
-      if (strong && !mission) { path(r.route.pts.map(p => place(p, r.h)), '#0b4f94', 1.5); for (const [a, b] of r.route.pieces) put(over, place(a, r.h), place(b, r.h), '#e0252b', 5); }
+      if (strong && !mission) { legsOf(r).forEach((x, i) => path(x.pts.map(p => place(p, r.h)), LINES[i % 2], 1.5, oneOf(r.trip) !== null && oneOf(r.trip) !== i)); for (const [a, b] of r.route.pieces) put(over, place(a, r.h), place(b, r.h), '#e0252b', 5); }
     }
     if (mission?.path) { path(mission.path.map(([x, y, z]) => place([x, y], z)), '#0a7d2c', 2.2); for (const [a, b] of mission.bad) put(over, place(a, a[2]), place(b, b[2]), '#e0252b', 6); }
     buf.wall.set(walls); buf.line.set([...under, ...lines]); buf.over.set(over);
-    built = { rows, picked: lead(), checks, shown, G, parts, mission, under: under.length / 11 };
+    built = { rows, picked: lead(), checks, shown, G, parts, mission, battery, also: page.also?.(), seen: page.seen, under: under.length / 11 };
   }
 
   // ---------- camera ----------
@@ -247,7 +256,7 @@ const scene = (() => {
   }
   function aim(e) { // what is under the mouse: {at, block}. A block counts when its area at flight height is hit first
     const v = pose(), d = ray(v, e), t = cast(v, d), far = t ?? Infinity, at = t => [v.e[0] + d[0] * t + G.x0, v.e[1] + d[1] * t + G.y1];
-    const hit = rows.map(r => ({ block: r.block, t: (r.h - v.e[2]) / d[2] })).filter(h => h.t > 0 && h.t < far && contains(h.block, at(h.t))).sort((a, b) => a.t - b.t)[0];
+    const hit = rows.filter(r => !page.hides?.(r.block) || r.block === lead()).map(r => ({ block: r.block, t: (r.h - v.e[2]) / d[2] })).filter(h => h.t > 0 && h.t < far && contains(h.block, at(h.t))).sort((a, b) => a.t - b.t)[0];
     return t === null && !hit ? null : { at: at(t ?? hit.t), block: hit?.block };
   }
 
@@ -256,7 +265,7 @@ const scene = (() => {
   function paint(u) {
     if (!G) return;
     if (land?.of !== G) { loadLand(); built = null; pics.of = null; }
-    if (!built || built.rows !== rows || built.picked !== lead() || built.checks !== checks || built.shown !== shown) build();
+    if (!built || built.rows !== rows || built.picked !== lead() || built.checks !== checks || built.shown !== shown || built.battery !== battery || built.also !== page.also?.() || built.seen !== page.seen) build();
     const c = $('gl'), v = pose(), { W, H } = v, at0 = [cam.x, cam.y, cam.z], use = p => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.u.M, false, v.M); gl.uniform3fv(p.u.at0, at0); return p.u; };
     const from = performance.now(), w = coarse ? W >> 1 : W, h = coarse ? H >> 1 : H;
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
@@ -268,7 +277,7 @@ const scene = (() => {
     const N = mesh.cells;
     const sheets = showPhoto ? [...pics.list.slice(0, 2), ...(pics.list.length < 2 ? [null] : []), ...(pics.list.length < 1 ? [null] : []), pics.all] : [];
     [0, 1, 2].forEach(i => { gl.activeTexture(gl.TEXTURE1 + i); gl.bindTexture(gl.TEXTURE_2D, sheets[i]?.tex || blank); gl.uniform1i(g[`T${i}`], 1 + i); gl.uniform4fv(g[`B${i}`], sheets[i]?.tex ? sheets[i].box : [0, 0, 0, 0]); });
-    gl.activeTexture(gl.TEXTURE0); gl.uniform1i(g.Z, 0); gl.uniform1f(g.base, G.base); gl.uniform3fv(g.sky, SKY); gl.uniform1f(g.haze, Math.max(4000, cam.dist * 2.5)); gl.uniform1f(g.photo, showPhoto && photos ? 1 : 0); gl.bindVertexArray(mesh.vao);
+    gl.activeTexture(gl.TEXTURE0); gl.uniform1i(g.Z, 0); gl.uniform1f(g.base, G.base); gl.uniform3fv(g.sky, SKY); gl.uniform1f(g.haze, Math.max(4000, cam.dist * 2.5)); gl.uniform1f(g.photo, showPhoto && photos.some(p => !p.off) ? 1 : 0); gl.bindVertexArray(mesh.vao);
     for (let i = Math.max(land.first, Math.min(land.levels.length - 1, Math.floor(Math.log2(cam.dist / N / 3.6)))); i < land.levels.length; i++) {
       const l = land.levels[i], s = l.cell, a = Math.round(cam.x / s) - N / 2, b = Math.round(-cam.y / s) - N / 2;
       gl.bindTexture(gl.TEXTURE_2D, l.tex); gl.uniform2i(g.first, a, b); gl.uniform4f(g.size, s, N, 6 * s + 4, 2 * G.step); gl.uniform4fv(g.hole, hole);
@@ -301,14 +310,17 @@ const scene = (() => {
     const r = rows.find(r => r.block === lead()), home = r?.home && !r.home.error ? r.home : null;
     if (r) write(place(middle(r.block), r.h), `${r.block.name}  ${(r.h + r.n).toFixed(1)} m`, 8, 15, true);
     if (home) {
-      const t = r.from || r.block.takeoff, m = r.route.pts[r.route.pts.length - 1], top = place(home.way.at, home.way.z), h = home.way.z + (geoidAt(...home.way.at) ?? 0);
-      write(place([(t[0] + m[0]) / 2, (t[1] + m[1]) / 2], home.z + home.climb), `RTH altitude ${home.climb} m`, 7);
+      const t = r.from || r.block.takeoff, on = oneOf(r.trip), top = place(home.way.at, home.way.z), h = home.way.z + (geoidAt(...home.way.at) ?? 0);
+      const up = home.z + home.climb;
+      legsOf(r).forEach(({ pts }, i) => { if (!i || on !== null && on !== i && on !== i - 1) return; const p = place(pts[0], r.h); mark(p, 8, BACK); mark(p, 4, OUT, '#fff', 1.5); write(p, `Battery ${i + 1}`, 14, 14, true); }); // where the next battery goes on
+      for (const [p, name, col] of waysOf(r)) { const f = r.trip.each.length > 1 && col === BACK ? 0.42 : 0.7; write(place([t[0] + (p[0] - t[0]) * f, t[1] + (p[1] - t[1]) * f], up), name, 7, 14); } // nearer to the lines, away from the takeoff point
+      write(place(t, up), `RTH altitude ${home.climb} m`, 10);
       mark(top, 5, '#fff', '#111'); write(top, `Highest on the way ${h.toFixed(0)} m`, 10);
     }
     if (r?.near) { const p = place(r.t.at, r.h); mark(p, 8, null, '#fff', 5); mark(p, 8, null, '#c0151b'); write(p, 'Worst spot', 14); }
-    for (const s of takeoffs()) { const p = onGround(s.at), see1 = clearTo(v, p); mark(p, s.list.includes(lead()) ? 7 : 5, see1 ? '#111' : 'rgba(17,17,17,.35)'); if (see1 || s.list.includes(lead())) write(p, takeoffName(s), -18); }
-    for (const b of rows) if (b !== r) write(place(middle(b.block), b.h), b.block.name, 4);
-    for (const p of points) { const at = onGround(p.at), s = see(v, at); if (!s || s[2] > 5000 && page.target?.() !== p || s[0] < 0 || s[0] > v.W || s[1] < 0 || s[1] > v.H || page.target?.() !== p && !clearTo(v, at)) continue; const big = page.target?.() === p; dot(s[0], s[1], big ? 9 : 4.5, p.mark ? '#d81b7a' : '#ffe14d', p.mark ? '#fff' : '#111', big ? 3 : 1.5); if (big || s[2] < 2500) write(at, p.name, big ? 15 : 9, big ? 16 : 12, big); }
+    for (const s of takeoffs()) { if (s.list.every(b => page.hides?.(b) && b !== lead())) continue; const p = onGround(s.at), see1 = clearTo(v, p); mark(p, s.list.includes(lead()) ? 7 : 5, see1 ? '#111' : 'rgba(17,17,17,.35)'); if (see1 || s.list.includes(lead())) write(p, takeoffName(s), -18); }
+    for (const b of rows) if (b !== r && !page.hides?.(b.block)) write(place(middle(b.block), b.h), b.block.name, 4);
+    for (const p of points) { if (page.hides?.(p) && page.target?.() !== p) continue; const at = onGround(p.at), s = see(v, at); if (!s || s[2] > 5000 && page.target?.() !== p || s[0] < 0 || s[0] > v.W || s[1] < 0 || s[1] > v.H || page.target?.() !== p && !clearTo(v, at)) continue; const big = page.target?.() === p; dot(s[0], s[1], big ? 9 : 4.5, p.mark ? '#d81b7a' : '#ffe14d', p.mark ? '#fff' : '#111', big ? 3 : 1.5); if (big || s[2] < 2500) write(at, p.name, big ? 15 : 9, big ? 16 : 12, big); }
     for (const s of page.spots?.() || []) { const p = onGround(s.at); mark(p, ...s.look); if (s.name) write(p, s.name, 13, 13, true); }
     if (conv && !($('p-conv')?.hidden ?? true)) { const p = onGround(conv.at); mark(p, 7, '#fff', '#111'); write(p, conv.name || 'This position', 13); }
     ctx.save(); ctx.translate(46 * u, v.H - 70 * u); ctx.rotate(-cam.turn); // north
@@ -359,7 +371,7 @@ const scene = (() => {
   });
   for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => {
     if (!api.on || !held.delete(e.pointerId) || held.size) return;
-    if (travel < (finger ? 7 : 4) && type === 'pointerup' && (!moving || finger) && !many) { const a = aim(e); if (a) tap(a.at, a.block); } else if (moving || many) settle();
+    if (travel < (finger ? 7 : 4) && type === 'pointerup' && (!moving || finger || (e.shiftKey || e.ctrlKey) && !e.button) && !many) { const a = aim(e); if (a) tap(a.at, a.block, e.shiftKey || e.ctrlKey || e.metaKey); } else if (moving || many) settle();
     draw();
   });
   canvas.addEventListener('wheel', e => { if (api.on) zoomAt(Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), e); }, { passive: true });

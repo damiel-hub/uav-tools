@@ -4,18 +4,47 @@
 const SHEET = { w: 16.4, h: 20.6 }, DOTS = 230 / 2.54; // largest size of a map with its frame (cm), and how fine it is printed (dots per cm)
 const nice = (v, list) => { const p = 10 ** Math.floor(Math.log10(v)); return (list.find(q => q * p >= v * 0.999) || 10) * p; };
 
-async function photoOnto(g, left, top, m, W, H) { // the orthophoto, for a picture of W x H dots of m metres
-  if (!photos) return;
-  const fine = [...photos.levels].sort((a, b) => b.res - a.res).find(l => l.res <= m * 1.3) || photos.levels.reduce((a, b) => b.res < a.res ? b : a, { res: Infinity }), hit = (x, y, w, h) => x < left + W * m && x + w > left && y > top - H * m && y - h < top;
-  for (const [x, y, w, h, data] of [...(photos.all?.[4] ? [photos.all] : []), ...(fine.tiles || []).map(([x, y, t]) => [x, y, fine.size, fine.size, t])]) if (hit(x, y, w, h)) {
-    const img = await createImageBitmap(data); g.drawImage(img, (x - left) / m, (top - y) / m, w / m + 0.5, h / m + 0.5); img.close();
+async function photoOnto(g, left, top, m, W, H) { // the orthophotos, for a picture of W x H dots of m metres
+  for (const p of photos.filter(p => !p.off).reverse()) {
+    const fine = [...p.levels].sort((a, b) => b.res - a.res).find(l => l.res <= m * 1.3) || p.levels.reduce((a, b) => b.res < a.res ? b : a, { res: Infinity }), hit = (x, y, w, h) => x < left + W * m && x + w > left && y > top - H * m && y - h < top;
+    for (const [x, y, w, h, data] of [...(p.all?.[4] ? [p.all] : []), ...(fine.tiles || []).map(([x, y, t]) => [x, y, fine.size, fine.size, t])]) if (hit(x, y, w, h)) {
+      const img = await createImageBitmap(data); g.drawImage(img, (x - left) / m, (top - y) / m, w / m + 0.5, h / m + 0.5); img.close();
+    }
   }
 }
-async function mapSheet({ list, areas, photo }) { // list: points; areas: planned blocks → {data: JPEG, w, h: size in cm}. A map that is much wider than high is turned, so that it fills the page
-  const boxes = [...list.map(p => [...p.at, ...p.at]), ...areas.map(r => r.block.box), ...areas.flatMap(r => r.block.takeoff ? [[...r.block.takeoff, ...r.block.takeoff]] : [])], all = join(boxes), space = Math.max(80, 0.07 * Math.max(all[2] - all[0], all[3] - all[1])), box = grow(all, space), [wide, high] = [box[2] - box[0], box[3] - box[1]], turned = wide > high * 1.25;
-  const edge = { left: 0.95, right: 0.3, top: 0.3, bottom: 0.75 }, room = turned ? [SHEET.h - edge.left - edge.right, SHEET.w - edge.top - edge.bottom] : [SHEET.w - edge.left - edge.right, SHEET.h - edge.top - edge.bottom]; // cm
-  const scale = nice(Math.max(wide / room[0], high / room[1]) * 100, [1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 7.5]), size = [room[0], Math.min(room[1], Math.max(high / scale * 100, room[0] * 0.65))].map(Math.fround); // 1 : scale. The map is as wide as the page
-  const m = scale / 100 / DOTS, W = Math.round(size[0] * DOTS), H = Math.round(size[1] * DOTS), cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2, left = cx - W * m / 2, top = cy + H * m / 2, X = x => (x - left) / m, Y = y => (top - y) / m, pt = DOTS * 2.54 / 72; // pt: dots per point of type
+const EDGE = { left: 0.95, right: 0.3, top: 0.3, bottom: 0.75 }, roomOf = turned => turned ? [SHEET.h - EDGE.left - EDGE.right, SHEET.w - EDGE.top - EDGE.bottom] : [SHEET.w - EDGE.left - EDGE.right, SHEET.h - EDGE.top - EDGE.bottom]; // cm around the map, and for the map itself
+const NAMES = 15000, SCALES = [5000, 6000, 7500, 10000, 12500, 15000, 17500, 20000, 25000, 30000, 40000, 50000, 60000, 75000, 100000]; // NAMES: the smallest scale of a map to work with. GCPs that are 200 m apart are 13 mm apart on it, and a name takes 9 mm
+const boxesOn = (list, areas) => [...list.map(p => [...p.at, ...p.at]), ...areas.map(r => r.block.box), ...areas.flatMap(r => r.block.takeoff ? [[...r.block.takeoff, ...r.block.takeoff]] : [])]; // all that has to be on a map, as boxes
+function cover(places, [w, h]) { // the fewest maps of w x h metres that show every place whole → [[index of a place]], or null when one place is larger than a map
+  if (places.some(b => b[2] - b[0] > w || b[3] - b[1] > h)) return null;
+  let tries = [{ left: places.map((_, i) => i), out: [] }]; // the 40 best ways so far, each with one more map in every round
+  while (tries[0].left.length) {
+    const next = new Map();
+    for (const { left, out } of tries) {
+      const b = places[left.reduce((a, c) => places[c][1] < places[a][1] ? c : a)]; // the lowest one that is left stands at the lower edge of the next map
+      for (const x of new Set(left.map(i => places[i][0]))) if (x <= b[0] && x + w >= b[2]) {
+        const on = [], off = []; for (const i of left) { const c = places[i]; (c[0] >= x && c[2] <= x + w && c[3] <= b[1] + h ? on : off).push(i); }
+        const key = off.join(); if (!next.has(key)) next.set(key, { left: off, out: [...out, on] });
+      }
+    }
+    tries = [...next.values()].sort((a, b) => a.left.length - b.left.length).slice(0, 40);
+  }
+  return tries[0].out;
+}
+function inParts(list, areas) { // a river that is too long for one map → {scale, turned, frames: [{at: middle, list: the points on it}]}, all of one scale and in the order of the names
+  const places = boxesOn(list, areas), ask = (scale, turned) => cover(places, roomOf(turned).map(v => (v - 2) * scale / 100)), least = turned => { const scale = SCALES.find(s => s >= NAMES && ask(s, turned)); return scale && { scale, turned, sets: ask(scale, turned) }; }; // 1 cm on every side is kept for names
+  let [best, other] = [false, true].map(least); if (!best || other && (other.scale < best.scale || other.scale === best.scale && other.sets.length < best.sets.length)) best = other;
+  if (!best) return null;
+  const finer = SCALES.find(s => ask(s, best.turned)?.length === best.sets.length); if (finer < best.scale) best = { ...best, scale: finer, sets: ask(finer, best.turned) }; // as large as this number of maps allows: it also fills them evenly
+  return { ...best, frames: best.sets.map(s => [...s].sort((a, b) => a - b)).sort((a, b) => a[0] - b[0]).map(s => { const b = join(s.map(i => places[i])), at = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], half = roomOf(best.turned).map(v => v * best.scale / 200); return { at, list: list.filter(p => p.at.every((v, k) => Math.abs(v - at[k]) <= half[k])) }; }) };
+}
+const reach = ps => !ps.length ? '' : ps.length === 1 ? ps[0].name : `${ps[0].name} - ${ps[ps.length - 1].name}`;
+async function mapSheet({ list, areas, photo, frame, frames }) { // list: points; areas: planned blocks → {data: JPEG, w, h: size in cm}. A map that is much wider than high is turned, so that it fills the page. frame: {at, scale, turned} for one part of a long river. frames: the parts, drawn on the map of all of it, which then has no other names
+  const all = join([...boxesOn(list, areas), ...(frames || []).map(f => { const [a, b] = roomOf(f.turned).map(v => v * f.scale / 200); return [f.at[0] - a, f.at[1] - b, f.at[0] + a, f.at[1] + b]; })]), space = Math.max(80, 0.07 * Math.max(all[2] - all[0], all[3] - all[1])), box = grow(all, space), [wide, high] = [box[2] - box[0], box[3] - box[1]], turned = frame ? frame.turned : wide > high * 1.25;
+  const edge = EDGE, room = roomOf(turned);
+  const scale = frame?.scale || nice(Math.max(wide / room[0], high / room[1]) * 100, [1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 7.5]), size = [room[0], frame ? room[1] : Math.min(room[1], Math.max(high / scale * 100, room[0] * 0.65))].map(Math.fround); // 1 : scale. The map is as wide as the page
+  const m = scale / 100 / DOTS, W = Math.round(size[0] * DOTS), H = Math.round(size[1] * DOTS), [cx, cy] = frame?.at || [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], left = cx - W * m / 2, top = cy + H * m / 2, X = x => (x - left) / m, Y = y => (top - y) / m, pt = DOTS * 2.54 / 72; // pt: dots per point of type
+  const on = ([x, y]) => X(x) >= 0 && X(x) <= W && Y(y) >= 0 && Y(y) <= H; list = list.filter(p => on(p.at));
   const map = new OffscreenCanvas(W, H), g = map.getContext('2d'); g.fillStyle = '#e3e5e6'; g.fillRect(0, 0, W, H);
   if (G) g.putImageData(relief(W, H, left, top, m), 0, 0);
   if (photo) await photoOnto(g, left, top, m, W, H);
@@ -35,16 +64,22 @@ async function mapSheet({ list, areas, photo }) { // list: points; areas: planne
   areas.forEach((r, i) => { // neighbours in different colours
     g.beginPath(); for (const ring of r.block.polys.flat()) ring.forEach((p, k) => g[k ? 'lineTo' : 'moveTo'](X(p[0]), Y(p[1]))); g.lineJoin = 'round'; g.lineWidth = 2.2 * pt; g.strokeStyle = i % 2 ? '#d7191c' : '#2b7bba'; g.stroke();
   });
-  const tight = spacing(list) / m / pt < 22; for (const p of list) { const q = [X(p.at[0]), Y(p.at[1])]; write(p.name, beside(...q), (tight ? 6.5 : 8) * pt, '#222', q); }
+  const tight = spacing(list) / m / pt < 22; if (!frames) for (const p of list) { const q = [X(p.at[0]), Y(p.at[1])]; write(p.name, beside(...q), (tight ? 6.5 : 8) * pt, '#222', q); }
   areas.forEach((r, i) => { // name and height beside the block, well away from the other blocks
+    if (frames || frame && !on(middle(r.block))) return; // it has its name on the next map
     const ring = r.block.polys[0][0], mid = middle(r.block), away = [];
     for (let k = 1; k < ring.length; k++) for (let q = 0.1; q < 1; q += 0.2) { const p = [ring[k - 1][0] + (ring[k][0] - ring[k - 1][0]) * q, ring[k - 1][1] + (ring[k][1] - ring[k - 1][1]) * q], d = [p[0] - mid[0], p[1] - mid[1]], l = Math.hypot(...d) || 1; away.push([p, d.map(v => v / l)]); }
     away.sort((a, b) => Math.abs(b[1][0]) - Math.abs(a[1][0])); // left or right of it, if that is possible
     write(`${r.name}  EH ${(r.h + r.n).toFixed(0)} m`, (w, h) => { const all = away.map(([p, d]) => [X(p[0]) + d[0] * (w / 2 + 6 * pt), Y(p[1]) - d[1] * (h / 2 + 6 * pt)]), ends = ([x, y]) => [-0.5, 0, 0.5].map(q => [left + (x + q * w) * m, top - y * m]), apart = q => Math.min(3, Math.floor(Math.min(...areas.filter(b => b !== r).flatMap(b => ends(q).map(p => contains(b.block, p) ? 0 : toEdge(b.block, p).dist)), 1e9) / m / (12 * pt))), off = all.filter(q => !ends(q).some(p => contains(r.block, p) || areas.some(b => contains(b.block, p)))); return (off.length ? off : all).map(q => [q, apart(q)]).sort((a, b) => b[1] - a[1]).map(q => q[0]); }, 9.5 * pt, i % 2 ? '#c3141a' : '#1c68a6');
   });
 
-  for (const at of new Set(areas.flatMap(r => r.block.takeoff ? [r.block.takeoff.join()] : []))) { const [x, y] = at.split(',').map(Number); g.beginPath(); g.arc(X(x), Y(y), 5 * pt, 0, 7); g.fillStyle = '#111'; g.fill(); g.lineWidth = 1.2 * pt; g.strokeStyle = '#fff'; g.stroke(); used.push([X(x) - 5 * pt, Y(y) - 5 * pt, X(x) + 5 * pt, Y(y) + 5 * pt]); write('Takeoff', beside(X(x), Y(y)), 8 * pt, '#111', [X(x), Y(y)]); }
+  for (const at of new Set(areas.flatMap(r => r.block.takeoff && on(r.block.takeoff) ? [r.block.takeoff.join()] : []))) { const [x, y] = at.split(',').map(Number); g.beginPath(); g.arc(X(x), Y(y), 5 * pt, 0, 7); g.fillStyle = '#111'; g.fill(); g.lineWidth = 1.2 * pt; g.strokeStyle = '#fff'; g.stroke(); used.push([X(x) - 5 * pt, Y(y) - 5 * pt, X(x) + 5 * pt, Y(y) + 5 * pt]); if (!frames) write('Takeoff', beside(X(x), Y(y)), 8 * pt, '#111', [X(x), Y(y)]); }
   for (const p of list) { g.beginPath(); g.arc(X(p.at[0]), Y(p.at[1]), 3.1 * pt, 0, 7); g.fillStyle = '#dc1f26'; g.fill(); g.lineWidth = 0.8 * pt; g.strokeStyle = '#3d0b0d'; g.stroke(); } // last, so that no label hides a point
+  const parts = (frames || []).map(f => { // where the maps of the parts are
+    const [a, b] = roomOf(f.turned).map(v => v * f.scale / 100 / m), x = X(f.at[0]) - a / 2, y = Y(f.at[1]) - b / 2, e = 2 * pt; for (const [wide, c] of [[3.4 * pt, '#fff'], [1.6 * pt, '#111']]) { g.lineWidth = wide; g.strokeStyle = c; g.strokeRect(x, y, a, b); }
+    used.push([x - e, y - e, x + e, y + b + e], [x + a - e, y - e, x + a + e, y + b + e], [x - e, y - e, x + a + e, y + e], [x - e, y + b - e, x + a + e, y + b + e]); return [f, x, y, a, b];
+  });
+  for (const [i, [f, x, y, a, b]] of parts.entries()) write(`${i + 1}${f.list.length ? `   ${reach(f.list)}` : ''}`, (w, h) => [0.5, 0.65, 0.35, 0.8, 0.2].flatMap(q => [[x + a + w / 2 + 5 * pt, y + b * q], [x - w / 2 - 5 * pt, y + b * q]]).concat([[x + w / 2 + 6 * pt, y + h], [x + a - w / 2 - 6 * pt, y + b - h]]), 13 * pt, '#111');
   // north, and a bar for the scale, in the corner with the least in it
   const bar = nice(W * m / 7, [1, 2, 5]), bw = bar / m, cw = bw + 3 * 10 * pt, ch = 26 * pt, corners = [[6 * pt, H - ch - 6 * pt], [W - cw - 6 * pt, H - ch - 6 * pt], [6 * pt, 6 * pt], [W - cw - 6 * pt, 6 * pt]], [kx, ky] = corners.reduce((a, b) => { const n = ([x, y]) => used.filter(u => u[0] < x + cw && u[2] > x && u[1] < y + ch && u[3] > y).length; return n(b) < n(a) ? b : a; });
   g.fillStyle = 'rgba(255,255,255,.88)'; g.fillRect(kx, ky, cw, ch); g.fillStyle = '#111'; g.fillRect(kx + 6 * pt, ky + ch - 8 * pt, bw, 2.2 * pt); g.font = `600 ${8 * pt}px "Segoe UI",system-ui,sans-serif`; g.textBaseline = 'alphabetic'; g.textAlign = 'left'; g.fillText(`${distText(bar)}   1:${scale.toLocaleString('en')}`, kx + 6 * pt, ky + ch - 12 * pt);
@@ -68,10 +103,10 @@ async function mapSheet({ list, areas, photo }) { // list: points; areas: planne
 function bookParts(only) { // [{title, label, list, areas}]: the groups of GCPs with the blocks around them. only: one group, or null for all
   const all = groups(), parts = new Map(all.map(g => [g.key, { ...g, title: titles[g.key] || g.label, areas: [] }])), rest = [];
   for (const r of [...rows].sort(byName)) {
-    const score = g => g.list.filter(p => contains(r.block, p.at) || toEdge(r.block, p.at).dist < 30).length, far = g => Math.min(...g.list.map(p => span(p.at, middle(r.block)))), most = all.map(g => [g, score(g)]).sort((a, b) => b[1] - a[1])[0], same = all.find(g => g.key === groupOf(r.name)), near = [...all].sort((a, b) => far(a) - far(b))[0];
+    const score = g => g.list.filter(p => contains(r.block, p.at) || toEdge(r.block, p.at).dist < 30).length, far = g => Math.min(...g.list.map(p => span(p.at, middle(r.block)))), most = all.map(g => [g, score(g)]).sort((a, b) => b[1] - a[1])[0], same = all.find(g => r.block.group ? g.label.toLowerCase() === r.block.group.toLowerCase() : g.key === groupOf(r.name)), near = [...all].sort((a, b) => far(a) - far(b))[0];
     const g = same || (most?.[1] ? most[0] : near && far(near) < 1000 ? near : null); if (g) parts.get(g.key).areas.push(r); else rest.push(r);
   }
-  const out = [...parts.values()].filter(g => only === null || g.key === only); if (rest.length && only === null) out.push({ key: '-', title: 'Flight blocks', label: 'Flight blocks', list: [], areas: rest });
+  const out = [...parts.values()].filter(g => only === null || g.key === only); if (only === null) for (const name of new Set(rest.map(r => r.block.group || ''))) out.push({ key: '-', title: name || 'Flight blocks', label: name || 'Flight blocks', list: [], areas: rest.filter(r => (r.block.group || '') === name) });
   return out;
 }
 
@@ -83,13 +118,17 @@ async function bookPages(parts, tell) { // for each river: {label, title, sheet:
   const book = [];
   for (const [i, g] of parts.entries()) {
     const gap = spacing(g.list), about = gap && Math.round(gap / 10) * 10, flown = g.areas.length > 0, up = g.areas.map(r => r.n), lo = Math.min(...up), hi = Math.max(...up), N = hi - lo < 0.2 ? ((lo + hi) / 2).toFixed(1) : `(${lo.toFixed(1)} to ${hi.toFixed(1)})`;
-    await tell(`${g.label}, map ${i + 1} of ${parts.length}`);
+    await tell(`${g.label}, ${i + 1} of ${parts.length}`);
+    const photo = !flown, whole = await mapSheet({ list: g.list, areas: g.areas, photo }), parted = whole.scale > NAMES ? inParts(g.list, g.areas) : null, frames = parted?.frames.length > 1 ? parted.frames.map(f => ({ ...f, scale: parted.scale, turned: parted.turned })) : null; // photo: without flight blocks it shows best where the points are
     book.push({
-      label: g.label, title: g.list.length ? `${g.title} (${g.list[0].name} - ${g.list[g.list.length - 1].name})` : g.title, sheet: await mapSheet({ list: g.list, areas: g.areas, photo: !flown }), // without flight blocks the photo shows best where the points are
+      label: g.label, title: g.list.length ? `${g.title} (${g.list[0].name} - ${g.list[g.list.length - 1].name})` : g.title, sheet: frames ? await mapSheet({ list: g.list, areas: g.areas, photo, frames }) : whole,
       lines: flown ? [`地圖上的飛行高度是橢球高 EH，正高 OH = EH - ${N} m`, `Flight heights are ellipsoidal (EH). OH = EH - ${N} m`] : [],
       notes: !g.list.length ? [] : ['備註1:點位為參考值，方便現地實驗的初步定位參考和有效溝通', ...(about ? [`備註2:兩點之間距離約${about}公尺`] : []), 'Note 1: The point positions are reference values, intended to facilitate preliminary positioning for field experiments and effective communication.', ...(about ? [`Note 2: The distance between two points is approximately ${about} meters.`] : [])],
       table: g.title === g.label ? `${g.label} (${proj.name})` : `${g.title} (${g.label})`, rows: g.list.map(p => [p.name, p.at[0].toFixed(0), p.at[1].toFixed(0)]),
     });
+    if (!frames) continue;
+    const first = book[book.length - 1], { rows } = first; first.rows = []; // the table comes after the last map
+    for (const [k, f] of frames.entries()) { await tell(`${g.label}, map ${k + 1} of ${frames.length}`); book.push({ ...first, title: `${g.title}, ${k + 1}/${frames.length}${f.list.length ? ` (${reach(f.list)})` : ''}`, sheet: await mapSheet({ list: g.list, areas: g.areas, photo, frame: f }), notes: [], rows: k === frames.length - 1 ? rows : [] }); }
   }
   return book;
 }

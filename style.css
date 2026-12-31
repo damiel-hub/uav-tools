@@ -54,5 +54,7 @@ table.set td:first-child{color:var(--ink)}table.set td{font-size:16px}table.set 
 .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .tiles div{background:var(--pane);border-radius:9px;padding:8px 10px 7px}.tiles b{display:block;font-size:23px;line-height:1.15;white-space:nowrap}.tiles b small{font-size:14px;font-weight:600}.tiles span{font-size:12.5px;color:var(--mut)}
 .tiles .warn{background:var(--f)}.tiles .warn b{color:var(--k)}.tiles .no{background:var(--f)}.tiles .no b{color:var(--k)}
+.meters{display:flex;gap:6px;margin:-7px 0}.meters>div{flex:1;padding:7px 0;cursor:pointer;border-radius:5px}.meters .meter{gap:1px}.meters .off{opacity:.35}@media(hover:hover){.meters:has(:hover)>:not(:hover){opacity:.35}}.which{font-size:15px}
+.care{padding:5px 11px;border-radius:9px;background:var(--f)}.care,#shapestate.warn{color:var(--k)}
 .ok{--k:var(--ok);--f:#e2f3e7}.warn{--k:var(--warn);--f:#fff0cc}.no{--k:var(--bad);--f:#fde4e5}
 body.over::after{content:"Drop to add";position:fixed;inset:12px;display:grid;place-items:center;border:3px dashed var(--act);border-radius:14px;background:color-mix(in srgb,var(--bg) 86%,transparent);font-size:26px;font-weight:700}

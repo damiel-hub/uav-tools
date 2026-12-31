@@ -6,7 +6,7 @@ const CELL = 2;             // terrain grid, m. Each cell keeps its highest valu
 const MOST_CELLS = 42e6;    // about 170 km²
 const AROUND = 1500;        // terrain kept around blocks and points, m
 const BASE = -500, STEP = 0.1;
-let photos = null;          // {all: [x, y, w, h, picture], levels: [{res, size, tiles: [[x, y, picture], ...]}], name}
+let photos = [];            // orthophotos, the upper one first: {all: [x, y, w, h, picture], levels: [{res, size, tiles: [[x, y, picture], ...]}], name, off: not shown}
 
 // ---------- store on this device ----------
 
@@ -56,7 +56,18 @@ const cellsIn = ([a, b, c, d]) => (c - a) * (d - b) / CELL / CELL;
 // in STEP above BASE; 0 is no data. So DEMs can be added, taken out, put in another order or read as ellipsoidal at any time, also when the file is no longer at hand.
 // The terrain G is all layers on top of each other.
 
-const rank = (a, b) => (a.first || 0) - (b.first || 0) || +a.res.toPrecision(2) - +b.res.toPrecision(2) || (b.made || 0) - (a.made || 0); // which DEM counts where several have data: one put first by hand, then the finer one, then the newer file
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function epoch({ name, made }) { // when a file was surveyed, as 202601: the date in its name, or else the date of the file. 202600 when only the year is known
+  const m = name.match(/(?:^|\D)((?:19|20)\d\d)[-_. ]?(\d\d|[a-z]{3})?/i), word = m?.[2] && MONTHS.indexOf(m[2].toLowerCase()) + 1, d = new Date(made || 0);
+  return m ? +m[1] * 100 + (word || (+m[2] <= 12 ? +m[2] : 0)) : made ? d.getFullYear() * 100 + d.getMonth() + 1 : 0;
+}
+const epochText = f => { const e = epoch(f); return !e ? '' : e % 100 ? `${Math.floor(e / 100)}-${String(e % 100).padStart(2, '0')}` : String(e / 100); };
+const rank = (a, b) => (a.first || 0) - (b.first || 0) || (a.res >= 10) - (b.res >= 10) || epoch(b) - epoch(a) || +a.res.toPrecision(2) - +b.res.toPrecision(2) || (b.made || 0) - (a.made || 0); // which DEM counts where several have data: the order made by hand, then the newer survey, then the finer one. Coarse ones only fill gaps
+function slotIn(list, l) { // a new DEM in a list that was put in order by hand: above the first one that it would beat by itself
+  if (!list.some(q => q.first)) return [...list, l];
+  const all = [...list].sort(rank), at = all.findIndex(q => rank({ ...l, first: 0 }, { ...q, first: 0 }) < 0); all.splice(at < 0 ? all.length : at, 0, l);
+  return all.map((q, i) => ({ ...q, first: i - all.length }));
+}
 const boxOf = g => [g.x0, g.y1 - g.h * CELL, g.x0 + g.w * CELL, g.y1];
 const common = (a, b) => { const r = [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]; return r[0] < r[2] && r[1] < r[3] ? r : null; };
 const within = (a, b, slack = 0) => a[0] >= b[0] - slack && a[1] >= b[1] - slack && a[2] <= b[2] + slack && a[3] <= b[3] + slack;
@@ -69,14 +80,36 @@ async function readLayer(d, box, tell = () => {}) { // the part of a DEM file in
   const part = common(box, outline(d));
   if (!part) return null;
   const [x0, y0, x1, y1] = [Math.floor(part[0] / CELL) * CELL, Math.floor(part[1] / CELL) * CELL, Math.ceil(part[2] / CELL) * CELL, Math.ceil(part[3] / CELL) * CELL], w = (x1 - x0) / CELL, h = (y1 - y0) / CELL, z = new Uint16Array(w * h);
-  const { t } = d, unit = t.geographic ? 111320 : 1, l = [...t.levels].reverse().find(l => l.res[0] * unit <= CELL / 2 + 0.01) || t.levels[0], [rx, ry] = l.res, ok = good(t, l), of = v => Math.ceil((v - BASE) / STEP - 1e-4);
-  if (sameCrs(d.crs, proj)) {
+  const { t } = d, unit = t.geographic ? 111320 : 1, l = t.levels[0], [rx, ry] = l.res, ok = good(t, l), of = v => Math.ceil((v - BASE) / STEP - 1e-4), same = sameCrs(d.crs, proj); // always the file in full: its smaller copies are averages, in which treetops and the edges of cliffs are lower
+  const none = t.nodata, zero = l.kind === 3; let turn = performance.now();
+  const rest = async part => { if (performance.now() - turn > 60) { tell(`Reading ${d.name}: ${Math.min(99, Math.round(part * 100))}%`); await new Promise(f => setTimeout(f)); turn = performance.now(); } };
+  if (Math.max(rx, ry) * unit <= CELL / 2 + 0.01) { // finer than our raster: every value of the file is looked at, and the highest one in each cell stays
+    const back = (x, y) => { const q = same ? [x, y] : d.crs ? d.crs.fromLonLat(...proj.toLonLat(x, y)) : proj.toLonLat(x, y); return [(q[0] - t.x0) / rx, (t.y1 - q[1]) / ry]; }, fore = (c, r) => { const p = [t.x0 + c * rx, t.y1 - r * ry]; return same ? p : proj.fromLonLat(...(d.crs ? d.crs.toLonLat(...p) : p)); };
+    const rim = Array.from({ length: 9 }, (_, i) => i / 8).flatMap(f => [[x0 + (x1 - x0) * f, y0], [x0 + (x1 - x0) * f, y1], [x0, y0 + (y1 - y0) * f], [x1, y0 + (y1 - y0) * f]]).map(p => back(...p)), edge = same ? 0 : 3, want = [Math.min(...rim.map(p => p[0])) - edge, Math.min(...rim.map(p => p[1])) - edge, Math.max(...rim.map(p => p[0])) + edge, Math.max(...rim.map(p => p[1])) + edge];
+    const first = Math.max(0, want[1]), rows = Math.max(1, Math.min(l.h, want[3]) - first), S = same ? 1e9 : 64; // another projection is worked out for the corners of pieces of 64 x 64 values, and lies evenly between them
+    for await (const s of readTiles(t, l, want)) {
+      const data = s.data;
+      for (let r0 = 0; r0 < s.h; r0 += S) for (let c0 = 0; c0 < s.w; c0 += S) {
+        const c1 = Math.min(s.w, c0 + S), r1 = Math.min(s.h, r0 + S), [A, B, C, D] = [[c0, r0], [c1, r0], [c0, r1], [c1, r1]].map(([c, r]) => { const p = fore(s.c + c, s.r + r); return [(p[0] - x0) / CELL, (y1 - p[1]) / CELL]; });
+        for (let r = r0; r < r1; r++) {
+          const v = (r - r0 + 0.5) / (r1 - r0), xa = A[0] + (C[0] - A[0]) * v, ya = A[1] + (C[1] - A[1]) * v, dx = (B[0] + (D[0] - B[0]) * v - xa) / (c1 - c0), dy = (B[1] + (D[1] - B[1]) * v - ya) / (c1 - c0), line = r * s.tw, flat = same ? Math.floor(ya) : 0;
+          if (same && (flat < 0 || flat >= h)) continue;
+          for (let c = c0, x = xa + dx / 2, y = ya + dy / 2; c < c1; c++, x += dx, y += dy) {
+            const q = data[line + c];
+            if (!(q > -450 && q < 6000) || q === none || zero && q === 0 || x < 0 || x >= w || !same && (y < 0 || y >= h)) continue;
+            const k = (same ? flat : y | 0) * w + (x | 0);
+            if (q > BASE + z[k] * STEP + 1e-5) z[k] = of(q);
+          }
+        }
+      }
+      await rest((s.r - first) / rows);
+    }
+  } else if (same) {
     const want = [(x0 - t.x0) / rx, (t.y1 - y1) / ry, (x1 - t.x0) / rx, (t.y1 - y0) / ry], rows = Math.max(1, Math.min(l.h, want[3]) - Math.max(0, want[1]));
-    let turn = performance.now();
     for await (const s of readTiles(t, l, want)) {
       const ca = Math.max(0, Math.ceil(t.x0 + s.c * rx - x0 - 0.5)), cb = Math.min(2 * w, Math.ceil(t.x0 + (s.c + s.w) * rx - x0 - 0.5)), ra = Math.max(0, Math.ceil(y1 - t.y1 + s.r * ry - 0.5)), rb = Math.min(2 * h, Math.ceil(y1 - t.y1 + (s.r + s.h) * ry - 0.5));
       const cols = Int32Array.from({ length: Math.max(0, cb - ca) }, (_, k) => Math.min(s.w - 1, Math.max(0, Math.floor((x0 + ca + k + 0.5 - t.x0) / rx) - s.c)));
-      const data = s.data, none = t.nodata, zero = l.kind === 3; // the same rule as ok(), written out because it runs a hundred million times
+      const data = s.data;
       for (let r = ra; r < rb; r++) { // every square metre is looked up once
         const line = Math.min(s.h - 1, Math.max(0, Math.floor((t.y1 - y1 + r + 0.5) / ry) - s.r)) * s.tw, row = (r >> 1) * w;
         for (let c = ca; c < cb; c++) {
@@ -86,7 +119,7 @@ async function readLayer(d, box, tell = () => {}) { // the part of a DEM file in
           if (q > z[k]) z[k] = q;
         }
       }
-      if (performance.now() - turn > 60) { tell(`Reading ${d.name}: ${Math.min(99, Math.round((s.r - Math.max(0, want[1])) / rows * 100))}%`); await new Promise(f => setTimeout(f)); turn = performance.now(); }
+      await rest((s.r - Math.max(0, want[1])) / rows);
     }
   } else { // another projection: walk over our raster in 64-cell pieces and look up where each square lies in the file
     const tiles = new Map(), look = async (c, r) => { const k = `${Math.floor(c / l.tw)},${Math.floor(r / l.th)}`; if (!tiles.has(k)) { let got = null; for await (const s of readTiles(t, l, [c, r, c + 1, r + 1])) got = s; tiles.set(k, got); if (tiles.size > 200) tiles.delete(tiles.keys().next().value); } return tiles.get(k); };
@@ -106,7 +139,7 @@ async function readLayer(d, box, tell = () => {}) { // the part of a DEM file in
       tell(`Reading ${d.name}: ${Math.round(r0 / 2 / h * 100)}%`); await new Promise(f => setTimeout(f));
     }
   }
-  return z.some(v => v) ? { name: d.name, res: d.res, made: d.made, kind: d.kind, x0, y1, w, h, z } : null;
+  return z.some(v => v) ? { name: d.name, res: d.res, made: d.made, kind: d.kind, full: true, x0, y1, w, h, z } : null; // full: every value of the file was looked at. The first versions skipped some
 }
 
 let wides = [];             // whole DEMs in coarse cells, for those too large to keep in 2 m cells: only to look around on the map, never for flight heights. {name, x0, y1, w, h, cell, step, base, z, src, dems}
@@ -129,10 +162,11 @@ async function readWide(d, tell = () => {}) {
 const wideBox = g => [g.x0, g.y1 - g.h * g.cell, g.x0 + g.w * g.cell, g.y1];
 function wideAt(x, y) { for (const g of wides) { const c = Math.floor((x - g.x0) / g.cell), r = Math.floor((g.y1 - y) / g.cell); if (c >= 0 && r >= 0 && c < g.w && r < g.h && g.z[r * g.w + c]) return g.base + g.z[r * g.w + c] * g.step; } return null; }
 
-function compose(layers, around) { // all layers on top of each other: the terrain G. around: what to keep when everything together would be too much
+function compose(layers, around) { // all layers on top of each other, without those that are switched off: the terrain G. around: what to keep when everything together would be too much
+  layers = layers.filter(l => !l.off);
   if (!layers.length) return null;
   const list = [...layers].sort(rank), all = join(list.map(boxOf)), [x0, y0, x1, y1] = cellsIn(all) <= MOST_CELLS || !around ? all : common(all, around.map(v => Math.round(v / CELL) * CELL)) || boxOf(list[0]), w = Math.round((x1 - x0) / CELL), h = Math.round((y1 - y0) / CELL);
-  const z = new Uint16Array(w * h), src = new Uint8Array(w * h), gaps = new Map(), dems = list.map(({ name, res, kind, made, first, part }) => ({ name, res, kind, made, first, part, add: res >= 10 ? TREES : 0 })); // part: only the pieces that were on top in a package
+  const z = new Uint16Array(w * h), src = new Uint8Array(w * h), gaps = new Map(), dems = list.map(({ name, res, kind, made, first, part, full }) => ({ name, res, kind, made, first, part, full, add: res >= 10 ? TREES : 0 })); // part: only the pieces that were on top in a package
   let tick = 0;
   for (const [i, l] of list.entries()) {
     const up = Math.round(dems[i].add / STEP), N = l.kind === 'eh' ? geoidSteps(l) : null, dc = Math.round((l.x0 - x0) / CELL), dr = Math.round((y1 - l.y1) / CELL), last = Math.min(l.w, w - dc), Z = l.z;
@@ -147,7 +181,7 @@ function compose(layers, around) { // all layers on top of each other: the terra
 function split(g) { // the other way round: finished terrain from a package becomes layers. Each holds only what was on top
   const n = g.dems.length, box = g.dems.map(() => [Infinity, Infinity, -1, -1]);
   for (let r = 0, k = 0; r < g.h; r++) for (let c = 0; c < g.w; c++, k++) if (g.z[k]) { const b = box[g.src[k]]; if (c < b[0]) b[0] = c; if (r < b[1]) b[1] = r; if (c > b[2]) b[2] = c; if (r > b[3]) b[3] = r; }
-  const out = g.dems.map((d, i) => { const [a, b, c, e] = box[i], w = c - a + 1, h = e - b + 1; return c < 0 ? null : { name: d.name, res: d.res, made: d.made, kind: d.kind || 'oh', first: d.first, part: true, x0: g.x0 + a * CELL, y1: g.y1 - b * CELL, w, h, z: new Uint16Array(w * h) }; });
+  const out = g.dems.map((d, i) => { const [a, b, c, e] = box[i], w = c - a + 1, h = e - b + 1; return c < 0 ? null : { name: d.name, res: d.res, made: d.made, kind: d.kind || 'oh', first: d.first, full: d.full, part: true, x0: g.x0 + a * CELL, y1: g.y1 - b * CELL, w, h, z: new Uint16Array(w * h) }; });
   const up = g.dems.map(d => Math.round(d.add / STEP)), N = out.map(l => l?.kind === 'eh' ? geoidSteps(l) : null);
   for (let r = 0, k = 0; r < g.h; r++) for (let c = 0; c < g.w; c++, k++) if (g.z[k]) { const i = g.src[k], l = out[i], C = c - box[i][0], R = r - box[i][1]; l.z[R * l.w + C] = g.z[k] - up[i] + (N[i] ? N[i](C, R) : 0); }
   return n ? out.filter(Boolean) : [];
@@ -161,7 +195,7 @@ function fuse(a, b) { // the same DEM twice, for example from a file and from a 
     const dc = Math.round((l.x0 - x0) / CELL), dr = Math.round((y1 - l.y1) / CELL);
     for (let r = 0, k = 0; r < l.h; r++) for (let c = 0, q = (r + dr) * w + dc; c < l.w; c++, k++, q++) if (l.z[k]) { if (z[q]) { both++; if (Math.abs(z[q] - l.z[k]) > 3) off++; } z[q] = l.z[k]; }
   }
-  return off > both * 0.02 ? b : { ...a, part: a.part && b.part, made: a.made || b.made, x0, y1, w, h, z };
+  return off > both * 0.02 ? b : { ...a, full: a.full && b.full, part: a.part && b.part, made: a.made || b.made, x0, y1, w, h, z };
 }
 
 const noteGap = (gaps, low, up, d, at) => { const k = `${low.name}|${up.name}`, g = gaps.get(k) || gaps.set(k, { low, up, n: geoidAt(...at) ?? 0, list: [] }).get(k); if (g.list.length < 4000) g.list.push(d); };
@@ -216,7 +250,7 @@ async function findBlank(t, l) { // outside the flown area most tiles are empty 
   for await (const s of readTiles(t, l, [c * l.tw, r * l.th, c * l.tw + 1, r * l.th + 1])) if (l.bands > 3 ? s.data.every((v, k) => k % l.bands !== 3 || !v) : s.data.every(v => !v)) l.blank = n;
 }
 
-async function buildPhotos(d, tell = () => {}) {
+async function buildPhoto(d, tell = () => {}) {
   const { t } = d, full = outline(d), unit = t.geographic ? 111320 : 1, own = d.cell, fine = [0.25, 0.5, 1, 2, 5, 10, 20].find(r => r >= own * 0.99) || own, same = sameCrs(d.crs, proj), back = (x, y) => same ? [x, y] : d.crs ? d.crs.fromLonLat(...proj.toLonLat(x, y)) : proj.toLonLat(x, y), fore = (x, y) => same ? [x, y] : proj.fromLonLat(...(d.crs ? d.crs.toLonLat(x, y) : [x, y]));
   const cache = new Map(), get = (l, c, r) => { const k = `${t.levels.indexOf(l)},${c},${r}`; let p = cache.get(k); if (p) cache.delete(k); else p = photoTile(t, l, c, r); cache.set(k, p); if (cache.size > 160) cache.delete(cache.keys().next().value); return p; }; // neighbours share tiles
   async function draw(x, y, wide, high, res, quality) { // x, y: north-west corner
@@ -248,14 +282,14 @@ async function buildPhotos(d, tell = () => {}) {
     levels.push({ res, size, tiles });
   }
   const wide = full[2] - full[0], high = full[3] - full[1], all = await draw(full[0], full[3], wide, high, Math.max(wide, high) / 1600, 0.7);
-  return { name: d.name, all: [full[0], full[3], wide, high, all], levels };
+  return { name: d.name, made: d.made, all: [full[0], full[3], wide, high, all], levels };
 }
 
 // ---------- field package: one file with everything the phone needs ----------
 
 const MAGIC = 'UAVPACK1';
-async function makePack({ title, box, blocks, points, clear, options }) { // box: what to keep, in project coordinates
-  const parts = [], add = b => { const at = parts.reduce((s, p) => s + (p.size ?? p.byteLength), 0); parts.push(b); return [at, b.size ?? b.byteLength]; }, head = { made: new Date().toISOString().slice(0, 10), title, crs: crsKey(proj), clear, options, blocks, points };
+async function makePack({ title, titles, box, blocks, points, clear, options }) { // box: what to keep, in project coordinates
+  const parts = [], add = b => { const at = parts.reduce((s, p) => s + (p.size ?? p.byteLength), 0); parts.push(b); return [at, b.size ?? b.byteLength]; }, head = { made: new Date().toISOString().slice(0, 10), title, titles, crs: crsKey(proj), clear, options, blocks, points };
   if (G) {
     const c0 = Math.max(0, Math.floor((box[0] - G.x0) / G.cell)), c1 = Math.min(G.w, Math.ceil((box[2] - G.x0) / G.cell)), r0 = Math.max(0, Math.floor((G.y1 - box[3]) / G.cell)), r1 = Math.min(G.h, Math.ceil((G.y1 - box[1]) / G.cell)), w = c1 - c0, h = r1 - r0;
     if (w > 0 && h > 0) {
@@ -273,10 +307,8 @@ async function makePack({ title, box, blocks, points, clear, options }) { // box
       head.geoid = { x0: GEO.x0 + c0 * GEO.dx, y1: GEO.y1 - r0 * GEO.dy, w, h, dx: GEO.dx, dy: GEO.dy, crs: crsKey(GEO.crs), name: GEO.name, lo, z: add(await squeeze(foldGrid(Uint16Array.from(v, x => Number.isFinite(x) ? Math.round((x - lo) * 1000) + 1 : 0), w, h))) };
     }
   }
-  if (photos) {
-    const hit = (x, y, s) => x < box[2] && x + s > box[0] && y > box[1] && y - s < box[3];
-    head.photo = { name: photos.name, all: photos.all[4] && [...photos.all.slice(0, 4), add(photos.all[4])], levels: photos.levels.map(({ res, size, tiles }) => ({ res, size, tiles: tiles.filter(([x, y]) => hit(x, y, size)).map(([x, y, b]) => [x, y, add(b)]) })) };
-  }
+  const hit = (x, y, s) => x < box[2] && x + s > box[0] && y > box[1] && y - s < box[3], put = p => ({ name: p.name, made: p.made, all: p.all[4] && [...p.all.slice(0, 4), add(p.all[4])], levels: p.levels.map(({ res, size, tiles }) => ({ res, size, tiles: tiles.filter(([x, y]) => hit(x, y, size)).map(([x, y, b]) => [x, y, add(b)]) })) });
+  const near = photos.filter(p => !p.off && common([p.all[0], p.all[1] - p.all[3], p.all[0] + p.all[2], p.all[1]], box)); if (near.length) { head.photo = put(near[0]); head.photos = near.slice(1).map(put); } // .photo: for phones that still have the version with one photo
   const json = new TextEncoder().encode(JSON.stringify(head));
   return new Blob([MAGIC, new Uint32Array([json.length]), json, ...parts], { type: 'application/octet-stream' });
 }
@@ -284,10 +316,10 @@ const isPack = async f => new TextDecoder().decode(await f.slice(0, 8).arrayBuff
 async function openPack(buf) { // sets projection, terrain, geoid and photo, and returns the rest of the header
   const n = new Uint32Array(buf.slice(8, 12))[0], head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 12, n))), at = 12 + n, part = ([o, len]) => new Uint8Array(buf, at + o, len);
   proj = crsFrom(head.crs);
-  G = null; GEO = null; photos = null;
+  G = null; GEO = null; photos = [];
   if (head.terrain) { const t = head.terrain; G = { ...t, z: unfoldGrid(await inflate(part(t.z)), t.w, t.h), src: await inflate(part(t.src)) }; }
   if (head.geoid) { const g = head.geoid; GEO = { ...g, crs: crsFrom(g.crs), z: Float32Array.from(unfoldGrid(await inflate(part(g.z)), g.w, g.h), v => v ? g.lo + (v - 1) / 1000 : NaN) }; }
-  if (head.photo) { const pic = p => new Blob([part(p)]); photos = { ...head.photo, all: head.photo.all && [...head.photo.all.slice(0, 4), pic(head.photo.all[4])], levels: head.photo.levels.map(l => ({ ...l, tiles: l.tiles.map(([x, y, p]) => [x, y, pic(p)]) })) }; }
+  const pic = p => new Blob([part(p)]); photos = [head.photo, ...head.photos || []].filter(Boolean).map(h => ({ ...h, all: h.all && [...h.all.slice(0, 4), pic(h.all[4])], levels: h.levels.map(l => ({ ...l, tiles: l.tiles.map(([x, y, p]) => [x, y, pic(p)]) })) }));
   setAnchor();
   return head;
 }

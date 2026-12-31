@@ -7,7 +7,7 @@ let zones = {};                    // what was changed here on the blocks of the
 let rows = [], checks = [], shown = null; // for the 3D view: every block with its flight, and no mission files
 const STANDARD = { drone: 'm3e', side: '80', front: '80', gsd: '5', air: '', heights: 'asl' };
 function readOpts(o) { const f = { ...STANDARD, ...o }; return { ...f, side: +f.side, front: +f.front, gsd: +f.gsd, clear, air: +f.air || DRONES[f.drone].air }; }
-const optsOf = b => b.clear === undefined ? opts : { ...opts, clear: b.clear }; // a block can have a safe distance of its own
+const optsOf = b => optionsOf(opts, b), clearOf = b => b.clear ?? (opts ? optsOf(b).clear : clear);
 const canPlan = () => !!opts && !!G;
 
 // ---------- flights ----------
@@ -24,9 +24,10 @@ const PLANNED = ['h', 'target', 'above', 'gsd', 'drone', 'side', 'heights', 'ok'
 function settle(b) { // works out the height of a block that has none yet
   const r = flightOf(b);
   if (b.height === undefined) b.kept = r.h + r.n;
-  return Object.assign(b, { h: r.h, target: r.target, above: r.above, gsd: r.gsd, drone: opts.drone, side: r.side, heights: opts.heights, ok: !r.unseen.length && !r.route.outside && !r.near && (r.checking || r.ok) });
+  return Object.assign(b, { h: r.h, target: r.target, above: r.above, gsd: r.gsd, drone: r.drone, side: r.side, heights: optsOf(b).heights, ok: !r.unseen.length && !r.route.outside && !r.near && (r.checking || r.ok) });
 }
-const faults = r => [...whyNot(r).filter(t => t !== 'it has no takeoff point'), ...(r.trip.flights > 1 && Number.isFinite(r.trip.flights) ? [`it needs ${r.trip.flights} batteries`] : [])];
+const faults = r => whyNot(r).filter(t => t !== NO_START); // the place is chosen under Flight
+const batteries = t => t.flights > 1 && Number.isFinite(t.flights) ? `${t.flights} batteries` : ''; // it can be flown, but somebody has to come back for a new one
 const powerOf = r => `${r.trip.open ? '≥ ' : ''}${Number.isFinite(r.trip.share) ? Math.max(1, Math.round(r.trip.share * 100)) : '–'}`;
 
 // ---------- keeping them ----------
@@ -66,7 +67,7 @@ function openBlock(b, look = true) {
 }
 function blockFacts(b, r, n) { // what is known about a block, as a list like that of a point
   const high = b.h === undefined ? '' : [['EH', b.h + n], ['OH', b.h]].map(([k, v]) => `<dt>Flight height ${k}</dt><dd class="copy">${v.toFixed(1)} m${btn(icon('copy'), `data-copy="${v.toFixed(1)}" title="Copy" aria-label="Copy flight height ${k}"`)}</dd>`).join(''), row = ([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`;
-  return `<dl class="facts">${high}${[['Area', areaText(b.ha)], ...(b.gsd ? [['Ortho GSD', `${b.gsd.toFixed(2)} cm`]] : []), ...(r ? [['Safe distance', `${optsOf(b).clear} m`], ['Side, front overlap', `${r.side}%, ${r.front}%`], ['Speed', `${r.speed} m/s`], ['Line direction', `${Math.round(r.route.dir)}°`], ['Photos', String(r.route.photos)], ['In the air', `${r.trip.open ? '≥ ' : ''}${r.trip.minutes.toFixed(1)} min`], ['Battery', `${powerOf(r)}%`]] : [])].map(row).join('')}</dl>${r?.trip.open ? '<p class="mut">Time and battery without the way there and back. Flight counts them from your takeoff point.</p>' : ''}`;
+  return `<dl class="facts">${high}${[...(b.group ? [['Group', b.group]] : []), ['Area', areaText(b.ha)], ...(b.gsd ? [['Ortho GSD', `${b.gsd.toFixed(2)} cm`]] : []), ...(r ? [['Safe distance', `${optsOf(b).clear} m`], ['Side, front overlap', `${r.side}%, ${r.front}%`], ['Speed', `${r.speed} m/s`], ['Line direction', `${Math.round(r.route.dir)}°`], ['Photos', String(r.route.photos)], ['In the air', `${r.trip.open ? '≥ ' : ''}${r.trip.minutes.toFixed(1)} min`], ['Battery', `${powerOf(r)}%`]] : [])].map(row).join('')}</dl>${r?.trip.open ? '<p class="mut">Time and battery without the way there and back. Flight counts them from your takeoff point.</p>' : ''}`;
 }
 function zonePage() {
   const b = zone, f = known(b), r = f?.r, n = geoidAt(...middle(b)) ?? 0, inside = me && contains(b, me.at), d = me && !inside && toEdge(b, me.at), coarse = r && r.h > r.hi + 0.05, bad = f?.why ? [f.why] : r ? faults(r) : b.ok === false ? ['the planner found problems'] : [];
@@ -74,6 +75,7 @@ function zonePage() {
   return `<h2>${esc(b.name)}</h2>${b.note ? `<p>${esc(b.note)}</p>` : ''}
     ${inside ? '<p><strong>You are in this block.</strong></p>' : d ? `<div id="way"><div class="big">${distText(d.dist)}</div><div><strong>${d.text}</strong> ${d.deg.toFixed(0)}°</div></div>` : ''}
     ${bad.length ? `<p class="bad">Not ready: ${esc(bad.join(', and '))}.</p>` : ''}
+    ${r && batteries(r.trip) ? `<p class="warn care">Needs ${batteries(r.trip)}.</p>` : ''}
     ${coarse ? `<p class="mut">Photos of the lowest ground: ${r.gsdLow.toFixed(1)} cm, coarser than the ${opts.gsd} cm wanted.</p>` : ''}
     ${blockFacts(b, r, n)}
     ${`<div class="row">${b.h === undefined ? '' : btn('Fly this block', 'data-zone="fly" class="main"')}${canPlan() && !scene.on ? btn('3D view', 'data-zone="solid"') : ''}</div>`}`;
@@ -83,7 +85,7 @@ function flyBlock(b) { picked = b; zone = null; openTab('fly'); show(); fit([b])
 
 // ---------- height, overlap, speed ----------
 
-const DIALS = { clear: ['Safe distance', 'from ground and walls, m', 5, () => zone.clear ?? opts.clear, () => [0, 100]], height: ['Flight height', 'EH, m', 1, r => (r.h + r.n).toFixed(1), () => [-400, 9000]], side: ['Side overlap', '%', 5, r => r.side, () => [1, 95]], front: ['Front overlap', '%', 5, r => r.front, () => [1, 95]], speed: ['Speed', 'm/s', 0.5, r => r.speed, () => [1, DRONES[opts.drone].most]], dir: ['Line direction', '°', 5, r => Math.round(r.route.dir), () => [0, 179]] };
+const DIALS = { clear: ['Safe distance', 'from ground and walls, m', 5, () => clearOf(zone), () => [0, 100]], height: ['Flight height', 'EH, m', 1, r => (r.h + r.n).toFixed(1), () => [-400, 9000]], side: ['Side overlap', '%', 5, r => r.side, () => [1, 95]], front: ['Front overlap', '%', 5, r => r.front, () => [1, 95]], speed: ['Speed', 'm/s', 0.5, r => r.speed, () => [1, DRONES[optsOf(zone).drone].most]], dir: ['Line direction', '°', 5, r => Math.round(r.route.dir), () => [0, 179]] };
 let shaping = null;                // the block that is being changed: {old: as it was, or null for a new one, b: as it is now, r: its flight, why: what is wrong, broken: the outline cannot be used, want: numbers that wait to be worked out, sel: the corner that was touched last, hand: the corner under the finger}
 $('dials').innerHTML = Object.entries(DIALS).map(([k, [name, unit]]) => `<div class="turn"><label for="dial-${k}">${name} <small>${unit}</small></label>${btn(icon('minus'), `data-turn="${k}" data-by="-1" aria-label="Less: ${name}"`)}<input id="dial-${k}" data-dialkey="${k}" type="number" inputmode="decimal" step="any">${btn(icon('plus'), `data-turn="${k}" data-by="1" aria-label="More: ${name}"`)}</div>`).join('');
 const freeBlock = () => { let i = 1; while (blocks.some(b => b.name === `Block ${i}`)) i++; return `Block ${i}`; };
@@ -127,8 +129,8 @@ function judgeNow() { // how the block would fly as it is now
 }
 function showShape() { // the line on the map: how it stands, and the corner that can be taken out
   const s = shaping; $('shapebar').hidden = !s; if (!s) return;
-  const bad = s.why ? [s.why] : s.r ? faults(s.r) : []; $('shapestate').className = bad.length ? 'bad' : s.r ? '' : 'mut';
-  $('shapestate').textContent = bad.length ? `${bad.join(', and ')}.`.replace(/^./, c => c.toUpperCase()) : s.r ? `${areaText(s.b.ha)}, EH ${(s.r.h + s.r.n).toFixed(0)} m, battery ${powerOf(s.r)}%` : 'Working it out…';
+  const bad = s.why ? [s.why] : s.r ? faults(s.r) : []; const more = s.r ? batteries(s.r.trip) : ''; $('shapestate').className = bad.length ? 'bad' : more ? 'warn' : s.r ? '' : 'mut';
+  $('shapestate').textContent = bad.length ? `${bad.join(', and ')}.`.replace(/^./, c => c.toUpperCase()) : s.r ? `${areaText(s.b.ha)}, EH ${(s.r.h + s.r.n).toFixed(0)} m, ${more || `battery ${powerOf(s.r)}%`}` : 'Working it out…';
   $('shapedrop').hidden = s.sel === null || s.b.polys.flat()[s.sel.r].length <= 4;
 }
 function endEdit(save) { // false when it cannot be saved
@@ -230,38 +232,35 @@ let trip = null;                   // the flight from the takeoff point of the F
 function showFuel() {
   const f = flightNow; if (!f || !canPlan()) return put($('fuel'), '');
   if (trip?.b !== f.b || trip.G !== G || span(trip.at, f.at) > 10) {
-    const t = trip = { b: f.b, at: [...f.at], G };
+    const t = trip = { b: f.b, at: [...f.at], G }; battery = null;
     setTimeout(() => { if (trip !== t) return; try { t.r = flightFrom(t.b, t.at); } catch (e) { t.why = e.message; } show(); draw(); }, 50);
   }
   if (!trip.r) return put($('fuel'), trip.why ? `<p class="bad">${esc(trip.why)}</p>` : '<p class="mut">Working out the battery…</p>');
   const r = trip.r; if (r.home && !r.home.error) { homeNow(r, f); }
   put($('fuel'), fuelBar(r) + bothWays(r));
 }
-const turnedRound = r => { const o = { ...r, block: { ...r.block, rev: !r.block.rev }, route: { ...r.route, pts: [...r.route.pts].reverse(), lonlat: [...r.route.lonlat].reverse() } }; o.trip = tripOf(o, optsOf(r.block)); return o; }; // the same lines from the other end
 function bothWays(r) { // the button stands out when the other way round is better
-  const less = Math.round((r.trip.minutes - turnedRound(r).trip.minutes) * 60), better = less >= 5;
+  const less = savedByReverse(r, optsOf(r.block)), better = less > 0;
   return `<button type="button" data-reverse${better ? ' class="better"' : ''}>${icon('swap')}Reverse the route${better ? `<b>saves ${less} s</b>` : ''}</button>`;
 }
 function reverseNow() {
   if (!trip?.r || !flightNow) return;
-  const old = trip.b, b = { ...old, rev: !old.rev }; swapBlock(old, b); trip = { ...trip, b, r: turnedRound(trip.r) };
+  const old = trip.b, b = { ...old, rev: !old.rev }; swapBlock(old, b); trip = { ...trip, b, r: turnedRound(trip.r, optsOf(trip.b)) };
   keepZone(b, { shape: shapeOf(b) }); show(); draw();
 }
 function flightFrom(b, at) { const o = optsOf(b), r = addMission(plan({ ...b, takeoff: [...at] }, o), o); if (r.home.error) throw new Error(r.home.error); return r; }
 function homeNow(r, { at, P, c }) { const n = geoidAt(...at) ?? 0; Object.assign(r.home, { z: P - n, n, alt: c.alt, offset: c.offset, need: c.need, climb: c.climb }); r.trip = tripOf(r, optsOf(r.block)); } // with the numbers that are on the screen
-function fuelBar({ trip: t, route }) { // the same bar as in the planner
-  const near = Number.isFinite(t.flights), many = t.flights > 1, left = opts.air * t.flights - t.minutes, min = v => v.toFixed(1), pieces = PARTS.map(([kind, name, list]) => [kind, name, list.reduce((s, i) => s + t.parts[i][1], 0) * (many && kind !== 'take' ? t.flights : 1) / 60]);
-  if (!near) return '<p class="bad">This takeoff point is too far away for one battery.</p>';
-  return `<div class="tiles three">${figure(Math.max(1, Math.round(t.share * 100)), '%', 'Battery', many ? 'no' : '')}${figure(min(t.minutes), 'min', 'In the air')}${figure(route.photos, '', 'Photos')}</div>
-    ${many ? `<p class="bad">Needs ${t.flights} batteries.</p>` : ''}
-    <div class="meter" aria-hidden="true">${pieces.map(([kind, , v]) => `<i class="${kind}" style="flex:${v.toFixed(3)}"></i>`).join('')}<i class="left" style="flex:${Math.max(0, left).toFixed(3)}"></i></div>
-    <ul class="legend">${pieces.map(([kind, name, v]) => `<li class="${kind}">${name} <b>${min(v)}</b></li>`).join('')}<li class="left">Left <b>${min(left)}</b> min</li></ul>`;
+function fuelBar({ trip: t, route, block }) { // the same bar as in the planner
+  if (!Number.isFinite(t.flights)) return '<p class="bad">This takeoff point is too far away for one battery.</p>';
+  const more = batteries(t);
+  return `<div class="tiles three">${figure(Math.max(1, Math.round(t.share * 100)), '%', 'Battery', more ? 'warn' : '')}${figure(t.minutes.toFixed(1), 'min', 'In the air')}${figure(route.photos, '', 'Photos')}</div>
+    ${more ? `<p class="warn care">Needs ${more}.</p>` : ''}${powerBar(t, optsOf(block).air)}`;
 }
 async function missionNow() { // the mission file with exactly the numbers that are on the screen
   if (!flightNow) return;
   const flightThen = flightNow, { b, at, from } = flightThen, card = 'Copy it to the microSD card of the controller, then in Pilot 2: Flight Route, Import Route.';
   if (b.drone === 'p4') return deliver(kmlOf(b), 'Put it on the SD card of the controller, in the folder DJI/KML.');
-  if (opts.heights === 'alt' && from === 'gps') return say(['In ALT mode the flight is measured from the takeoff point, so an error of the phone would lift or lower all of it. Choose DEM']);
+  if (optsOf(b).heights === 'alt' && from === 'gps') return say(['In ALT mode the flight is measured from the takeoff point, so an error of the phone would lift or lower all of it. Choose DEM']);
   tell('Making the mission file…'); await new Promise(f => setTimeout(f, 30));
   try {
     const r = flightFrom(b, at);
@@ -281,20 +280,11 @@ page.spots = () => [...(menuFor?.here ? [{ at: menuFor.at, name: '', look: [8, '
 function flightShown() { return !card && !moving && !shaping && !$('p-fly').hidden && flightNow && trip?.r && trip.b === flightNow.b ? trip.r : null; } // the flight of the Flight tab, while it is on the screen
 let rowsFor = '';                  // which way home the 3D view has
 function freshRows() { const r = flightShown(), key = r ? [r.block.name, !!r.block.rev, r.home.climb, r.home.z.toFixed(0), ...flightNow.at.map(v => v.toFixed(0))].join() : ''; if (key !== rowsFor) { rowsFor = key; refreshRows(); } }
-const OUT = '#0a9a5c', BACK = '#e8590c'; // the way to the first line, and the way home
 function paintFlight(u) { // the whole flight from the takeoff point: there, the lines, and back. The drone flies both ways straight
   const r = flightShown(); if (!r) return;
-  const names = [], at = flightNow.at, w = r.route.pts, line = (pts, wide, col) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(...scr(p)) : ctx.moveTo(...scr(p))); ctx.lineJoin = 'round'; ctx.lineWidth = wide * u; ctx.strokeStyle = col; ctx.stroke(); };
-  line(w, 3.2, 'rgba(255,255,255,.8)'); line(w, 1.4, '#0b4f94');
-  for (const [a, b, col, name] of [[at, w[0], OUT, 'Out'], [w[w.length - 1], at, BACK, 'Back']]) {
-    line([a, b], 7, '#fff'); line([a, b], 4, col);
-    const [x, y] = scr(a), [X, Y] = scr(b), long = Math.hypot(X - x, Y - y), dir = Math.atan2(Y - y, X - x); if (long < 26 * u) continue;
-    ctx.save(); ctx.translate((x + X) / 2, (y + Y) / 2); ctx.rotate(dir); ctx.beginPath(); ctx.moveTo(11 * u, 0); ctx.lineTo(-7 * u, 8 * u); ctx.lineTo(-7 * u, -8 * u); ctx.closePath(); ctx.lineWidth = 2 * u; ctx.strokeStyle = '#fff'; ctx.fillStyle = col; ctx.stroke(); ctx.fill(); ctx.restore();
-    if (long > 90 * u) names.push([name, x + (X - x) * 0.3, y + (Y - y) * 0.3 - 8 * u, 14]);
-  }
-  for (const n of names) label(...n); // over both lines
-  spot(w[0], 6, OUT); spot(w[w.length - 1], 6, BACK); if (!chosen || startAt === 'me') return;
-  spot(at, 8, '#111');
+  drawFlight(flightNow.at, r, u);
+  if (!chosen || startAt === 'me') return;
+  spot(flightNow.at, 8, '#111');
 }
 function refreshRows() { const now = flightShown(); rows = blocks.filter(b => b.h !== undefined).flatMap(b => { try { return [now && b === flightNow.b ? { ...now, block: b, from: flightNow.at } : flightOf(b)]; } catch { return []; } }); }
 let solidFrom = null;              // how high the panel was before the 3D view
@@ -317,5 +307,5 @@ function solidHere() { // the same part as on the flat map
 $('solid').addEventListener('click', solidHere);
 $('newblock').addEventListener('click', () => editBlock(null));
 $('shapedrop').addEventListener('click', dropCorner);
-$('fuel').addEventListener('click', e => { if (e.target.closest('[data-reverse]')) reverseNow(); });
+$('fuel').addEventListener('click', e => { const f = e.target.closest('[data-battery]'); if (e.target.closest('[data-reverse]')) reverseNow(); else if (f) { battery = battery === +f.dataset.battery ? null : +f.dataset.battery; showFuel(); draw(); } }); // a battery stands out, or all are shown again
 $('kmz').addEventListener('click', missionNow);

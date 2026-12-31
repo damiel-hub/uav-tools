@@ -7,6 +7,8 @@
 // speed: usual mapping speed, most: fastest allowed (m/s). every: shortest time between two photos (s). air: minutes in the air one battery is counted for, landing with a reserve:
 // flight logs of a Mavic 3E show battery changes after 18-23 minutes; the other two are scaled from their longest flight times. up, down: climb and descent (m/s).
 // wpml: numbers for the aircraft and its camera in a mission file, and the version of the file format; none for the Phantom 4, which only reads KML.
+// most, checked in December 2026: Mavic 3E 15 m/s in Normal mode, the one that flies routes (21 only in Sport mode); Matrice 4E 21, also for mapping; P4 RTK 13 for mapping (50 km/h in P-mode). every: 0.7, 0.5 and 2.5 s. From DJI's specifications, for the P4 RTK from two dealers.
+// 74 flights of a Mavic 3E went up to 15.2 m/s with a photo every 0.70 s.
 const DRONES = {
   m3e: { name: 'Mavic 3E', sensor: 17.3, px: 5280, focal: 12.1977, foot: 1.417415, along: 1.062653, speed: 14, most: 15, every: 0.7, air: 22, up: 5, down: 4, wpml: { drone: 77, camera: 66, version: '1.0.2' } },
   m4e: { name: 'Matrice 4E', sensor: 17.3, px: 5280, focal: 12.1977, foot: 1.417415, along: 1.062653, speed: 15, most: 21, every: 0.5, air: 24, up: 5, down: 4, wpml: { drone: 99, camera: 88, version: '1.0.6' } },
@@ -193,8 +195,12 @@ function checkPlace(x, y) {
   const p = proj.toLonLat(x, y), far = anchor && Math.hypot(p[0] - anchor[0], p[1] - anchor[1]) > 3;
   if (!Number.isFinite(x + y) || far) throw new Error(`Position ${x.toFixed(0)}, ${y.toFixed(0)} is far from the rest of the data. Its coordinate system may be wrong`);
 }
-const OWN = ['file', 'height', 'kept', 'told', 'side', 'front', 'dir', 'speed', 'takeoff', 'rth']; // what goes with a block besides its outline: height set by hand, height from an earlier suggestion, what was suggested when the user last saw it if that was not the same (all ellipsoidal), overlaps (%), direction of the lines, speed, takeoff point, height of the way home (ellipsoidal)
+const OWN = ['file', 'height', 'kept', 'told', 'side', 'front', 'dir', 'speed', 'takeoff', 'rth', 'rev', 'drone', 'heights', 'group']; // what goes with a block besides its outline: height set by hand, height from an earlier suggestion, what was suggested when the user last saw it if that was not the same (all ellipsoidal), overlaps (%), direction of the lines, speed, takeoff point, height of the way home (ellipsoidal), lines flown from the far end
 const higher = (...v) => { const l = v.filter(x => x !== undefined); return l.length ? Math.max(...l) : undefined; }; // of the heights that were set
+function optionsOf(o, b) { // the settings for one block. Each has its own drone and height mode; .airs and .safes hold the battery time and the safe distance of every drone. On the phone, a block can have a safe distance of its own
+  const drone = b.drone || o.drone, safe = o.safes?.[drone];
+  return { ...o, drone, heights: b.heights || o.heights, air: +o.airs?.[drone] || (drone === o.drone ? o.air : DRONES[drone].air), clear: b.clear ?? (safe === undefined || safe === '' ? o.clear : +safe) };
+}
 const carry = (b, old) => { for (const k of OWN) if (old[k] !== undefined) b[k] = old[k]; return b; };
 function makeBlock(name, polys, crs) {
   const project = projector(crs, polys.flat(2)), box = [Infinity, Infinity, -Infinity, -Infinity];
@@ -551,14 +557,22 @@ function csvText(lines) { // starts with a BOM so Excel reads it as UTF-8
 }
 const pointsCsv = points => csvText([['Name', `${proj.name}_E`, `${proj.name}_N`, 'WGS84_lat', 'WGS84_lon', 'Geoid_m', 'Ellipsoidal_height_m'], ...points.map(({ name, at, eh }) => { const [lon, lat] = proj.toLonLat(...at); return [name, at[0].toFixed(3), at[1].toFixed(3), lat.toFixed(9), lon.toFixed(9), geoidAt(...at)?.toFixed(3), eh?.toFixed(3)]; })]);
 
+function toPointLayer(points, blocks) { // the GCPs with their heights, for QGIS
+  return JSON.stringify({ type: 'FeatureCollection', features: points.map(p => {
+    const n = geoidAt(...p.at), z = heightAt(...p.at), eh = p.eh ?? (z === null || n === null ? null : z + n), to = v => v === null || v === undefined ? null : +v.toFixed(3);
+    return { type: 'Feature', properties: { name: p.name, E: to(p.at[0]), N: to(p.at[1]), ellipsoidal_m: to(eh), orthometric_m: eh === null || n === null ? null : to(eh - n), geoid_m: to(n), height_from: eh === null ? '' : p.eh === undefined ? 'DEM' : 'measured', block: blocks.filter(b => contains(b, p.at)).map(b => b.name).join(', '), group: p.group || '' }, geometry: { type: 'Point', coordinates: lonLat(p.at) } };
+  }) });
+}
+
 const FIELDS = [ // one column per value, for the table and for the layer that goes back to QGIS
+  ['group', r => r.block.group || ''],
   ['flypath_altitude_m', r => r.above], ['flight_ellipsoidal_m', r => (r.h + r.n).toFixed(1)], ['flight_orthometric_m', r => r.h.toFixed(1)], ['target_ellipsoidal_m', r => (r.target + r.n).toFixed(1)], ['height_is', r => r.checking ? 'typed' : 'suggested'], ['photo_detail_cm', r => r.detail.toFixed(2)], ['gsd_on_controller_cm', r => r.gsd.toFixed(2)], ['side_overlap_pct', r => r.side], ['front_overlap_pct', r => r.front], ['on_5_photos_pct', r => r.share === undefined ? '' : (r.share * 100).toFixed(0)], ['photos', r => r.route.photos], ['line_direction_deg', r => r.route?.dir ?? ''], ['speed_m_s', r => r.speed],
   ['above_highest_ground_m', r => r.agl[0].toFixed(0)], ['above_lowest_ground_m', r => r.agl[1].toFixed(0)], ['lowest_ok_ellipsoidal_m', r => r.ok ? (r.lo + r.n).toFixed(1) : ''], ['highest_ok_ellipsoidal_m', r => r.ok ? (r.hi + r.n).toFixed(1) : ''],
   ['area_ha', r => r.ha.toFixed(1)], ['too_close_ha', r => r.near.toFixed(2)], ['minutes_in_the_air', r => r.trip.minutes.toFixed(1)], ['batteries', r => r.trip.share.toFixed(2)],
   ['takeoff_e', r => r.block.takeoff?.[0].toFixed(1) ?? ''], ['takeoff_n', r => r.block.takeoff?.[1].toFixed(1) ?? ''], ...[['takeoff_ellipsoidal_m', h => (h.z + h.n).toFixed(1)], ['route_altitude_m', h => h.alt], ['target_to_takeoff_m', h => h.offset], ['safe_takeoff_and_rth_m', h => h.climb]].map(([k, f]) => [k, r => r.home && !r.home.error ? f(r.home) : '']),
   ['notes', r => [...r.unseen, ...r.notes].join('. ')],
 ];
-const toCsv = (rows, o) => csvText([['block', 'drone', ...FIELDS.map(f => f[0])], ...rows.map(r => [r.name, DRONES[o.drone].name, ...FIELDS.map(f => f[1](r))])]);
+const toCsv = (rows, o) => csvText([['block', 'drone', ...FIELDS.map(f => f[0])], ...rows.map(r => [r.name, DRONES[r.drone].name, ...FIELDS.map(f => f[1](r))])]);
 const lonLat = (p, k = 9) => proj.toLonLat(...p).map(v => +v.toFixed(k));
 function toLayer(rows) { // the blocks with their numbers, for QGIS
   const wind = (r, sign) => Math.sign(signedArea(r)) === sign ? r : [...r].reverse();

@@ -132,7 +132,7 @@ function showFlight() {
   if (P === null || P === undefined) return bad(source === 'gps' ? !me ? 'Tap the arrow on the map first, so the phone can measure its height, or choose DEM.' : 'This phone gives no height yet. Wait in an open place, or choose DEM.' : there ? 'No terrain here. Choose GPS, or another place.' : 'No terrain here. Choose GPS.');
   let way;
   try { way = highestBetween(b.polys.map(q => q[0]), p.at); } catch (e) { return bad(`${b.name}: ${e.message}`); }
-  const top = way.z + (geoidAt(...way.at) ?? 0), c = controller(b.h + nb, b.target + nb, P, top, b.clear ?? clear, b.set?.rth), asl = aslAt(...middle(b), b.h);
+  const top = way.z + (geoidAt(...way.at) ?? 0), c = controller(b.h + nb, b.target + nb, P, top, clearOf(b), b.set?.rth), asl = aslAt(...middle(b), b.h);
   c.climb = Math.max(c.climb, c.need); // an altitude that was set by hand in the planner may be too low from here
   const under = c.alt <= 0; if (under && (b.heights !== 'asl' || b.drone === 'p4')) return bad(`${b.name} is flown at ${(b.h + nb).toFixed(1)} m, below this takeoff point. In ALT mode that is a height below zero, which has not been tried on the controller. Use ASL mode, or take off lower down.`);
   const p4 = b.drone === 'p4';
@@ -470,9 +470,10 @@ page.paint = u => {
 const LAYERS = { photo: 'Orthophoto', sat: 'Satellite', dem: 'Terrain (DEM)' };
 let layers = [['photo', true], ['sat', false], ['dem', true]]; // the first one lies on top
 try { const l = JSON.parse(localStorage.getItem('uav-layers')); if (l?.length === 3 && l.every(([k]) => LAYERS[k]) && new Set(l.map(([k]) => k)).size === 3) layers = l; } catch { /* nothing kept yet */ }
-const has = k => k === 'photo' ? !!photos : k === 'dem' ? !!G : true;
+const has = k => k === 'photo' ? photos.length > 0 : k === 'dem' ? !!G : true;
 function showLayers() {
-  $('layers').innerHTML = layers.map(([k, on], i) => `<div class="lay"><label><input type="checkbox" data-lay="${k}"${on ? ' checked' : ''}><span>${LAYERS[k]}${k === 'sat' ? '<small>needs a network</small>' : has(k) ? '' : '<small>not in the package</small>'}</span></label>${btn(icon('up'), `class="ib" data-up="${i}" aria-label="Move ${LAYERS[k]} up"${i ? '' : ' disabled'}`)}${btn(icon('down'), `class="ib" data-up="${i + 1}" aria-label="Move ${LAYERS[k]} down"${i < 2 ? '' : ' disabled'}`)}</div>`).join('') + '<p class="mut">The first one lies on top.</p>';
+  if (dragged.on) return; // not under a finger that moves a line
+  $('layers').innerHTML = layers.map(([k, on], i) => `<div class="lay"><label><input type="checkbox" data-lay="${k}"${on ? ' checked' : ''}><span>${LAYERS[k]}${k === 'sat' ? '<small>needs a network</small>' : has(k) ? '' : '<small>not in the package</small>'}</span></label>${btn(icon('grip'), `class="ib grip" data-grip="${k}" aria-label="Move ${LAYERS[k]}: drag, or use the arrow keys"`)}</div>`).join('') + '<p class="mut">The first one lies on top.</p>';
 }
 function somewhere() { // satellite pictures alone: begin with a map of the country, not in the sea
   if (!extent() && !me && !chosen && proj && layers.some(([l, on]) => on && l === 'sat') && Math.hypot(view.x, view.y) < 1) { [view.x, view.y] = proj.fromLonLat(120.95, 23.7); view.s = Math.min(canvas.width / 260e3, canvas.height / 420e3); }
@@ -480,41 +481,6 @@ function somewhere() { // satellite pictures alone: begin with a map of the coun
 function layersChanged() { somewhere(); try { localStorage.setItem('uav-layers', JSON.stringify(layers)); } catch { /* private window */ } showLayers(); draw(); }
 function openLayers(on) { $('layers').hidden = !on; $('laybtn').setAttribute('aria-expanded', on); if (on) showLayers(); }
 
-const SOURCES = [ // the first one that covers the middle of the map
-  { in: (lon, lat) => lon > 118 && lon < 122.3 && lat > 21.7 && lat < 26.5, max: 19, name: '© NLSC, Taiwan', url: (z, x, y) => `https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/${z}/${y}/${x}` },
-  { in: () => true, max: 18, name: '© Esri, Maxar, Earthstar Geographics', url: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}` },
-];
-const seen = new Map(); // pictures by address, the ones used last at the end
-function tile(url, fetchIt) {
-  let t = seen.get(url);
-  if (t && !(t.failed && fetchIt && Date.now() - t.failed > 15000)) { seen.delete(url); seen.set(url, t); return t.ok ? t.img : null; }
-  if (!fetchIt || navigator.onLine === false) return null;
-  t = { img: new Image(), ok: false }; seen.set(url, t);
-  t.img.onload = () => { t.ok = true; draw(); }; t.img.onerror = () => { t.failed = Date.now(); }; t.img.referrerPolicy = 'no-referrer'; t.img.src = url;
-  return null;
-}
-function drawSatellite() {
-  const W = canvas.width, H = canvas.height, at = (px, py) => proj.toLonLat(...unscr(px, py)), [lon, lat] = at(W / 2, H / 2), src = SOURCES.find(s => s.in(lon, lat));
-  const z = Math.max(3, Math.min(src.max, Math.round(Math.log2(156543.034 * Math.cos(lat * RAD) * view.s) - 0.3))), n = 2 ** z;
-  const X = l => (l + 180) / 360 * n, Y = l => (1 - Math.asinh(Math.tan(l * RAD)) / Math.PI) / 2 * n, L = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) / RAD, corner = (x, y) => { return scr(proj.fromLonLat(x / n * 360 - 180, L(y))); };
-  const c = [at(0, 0), at(W, 0), at(0, H), at(W, H)], xs = c.map(p => X(p[0])), ys = c.map(p => Y(p[1])), x0 = Math.floor(Math.min(...xs)), x1 = Math.floor(Math.max(...xs)), y0 = Math.max(0, Math.floor(Math.min(...ys))), y1 = Math.min(n - 1, Math.floor(Math.max(...ys)));
-  if (!Number.isFinite(x0 + x1 + y0 + y1) || (x1 - x0 + 1) * (y1 - y0 + 1) > 150) return;
-  let any = false;
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    let img = tile(src.url(z, x, y), true), k = 0;
-    while (!img && k < 4 && z - k > 3) { k++; img = tile(src.url(z - k, x >> k, y >> k), false); } // while it loads, a part of a coarser one
-    if (!img) continue;
-    const q = 256 >> k, m = z < 9 ? 8 : z < 12 ? 4 : 1, e = 1 / m; any = true; // far out a picture covers so much ground that it bends: draw it in pieces, or there are gaps
-    for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
-      const p = corner(x + i * e, y + j * e), r = corner(x + (i + 1) * e, y + j * e), d = corner(x + i * e, y + (j + 1) * e), w = 256 * e;
-      ctx.setTransform((r[0] - p[0]) / w, (r[1] - p[1]) / w, (d[0] - p[0]) / w, (d[1] - p[1]) / w, p[0], p[1]);
-      ctx.drawImage(img, (x - (x >> k << k) + i * e) * q, (y - (y >> k << k) + j * e) * q, q * e, q * e, 0, 0, w + 0.6, w + 0.6);
-    }
-  }
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  for (const url of seen.keys()) { if (seen.size <= 220) break; seen.delete(url); }
-  if (any) return src.name;
-}
 page.base = () => {
   ctx.fillStyle = '#dfe2e4'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.imageSmoothingEnabled = true;
   let credit = '';
@@ -524,7 +490,7 @@ page.base = () => {
 $('north').addEventListener('click', () => { if (headUp) setHeadUp(false); turnTo(0); });
 $('laybtn').addEventListener('click', () => openLayers($('layers').hidden));
 $('layers').addEventListener('change', e => { const l = layers.find(([k]) => k === e.target.dataset.lay); if (l) { l[1] = e.target.checked; layersChanged(); } });
-$('layers').addEventListener('click', e => { const b = e.target.closest('[data-up]'); if (!b) return; const i = +b.dataset.up; [layers[i - 1], layers[i]] = [layers[i], layers[i - 1]]; layersChanged(); });
+const dragged = dragRows($('layers'), (list, i, to) => { layers = moveIn(layers, i, to); layersChanged(); });
 canvas.addEventListener('pointerdown', () => openLayers(false));
 addEventListener('online', draw);
 
@@ -574,10 +540,12 @@ let stored = false;                // the app itself is kept on this phone
 let shownData = null;
 function showData() { // what is on this phone, at the end of the first tab
   const marks = points.filter(p => p.mark).length, count = points.length - marks, any = packed || blocks.length || count; $('start').hidden = !!any; $('data').hidden = !any;
-  const html = any ? `<span>${blocks.length} block${blocks.length === 1 ? '' : 's'}, ${count} point${count === 1 ? '' : 's'}${G || photos ? stored ? ', works offline' : '' : ', no offline map'}</span>${btn('Remove', 'data-clear class="push"')}` : stored ? '<span>The app is stored on this phone and opens without a network.</span>' : ''; if (!any && stored) $('data').hidden = false;
+  const html = any ? `<span>${blocks.length} block${blocks.length === 1 ? '' : 's'}, ${count} point${count === 1 ? '' : 's'}${G || photos.length ? stored ? ', works offline' : '' : ', no offline map'}</span>${btn('Remove', 'data-clear class="push"')}` : stored ? '<span>The app is stored on this phone and opens without a network.</span>' : ''; if (!any && stored) $('data').hidden = false;
   if (html !== shownData && !(any && $('data').querySelector('[data-sure]'))) $('data').innerHTML = shownData = html; // not while the button waits for its second tap
 }
-async function take(list) {
+let line = Promise.resolve();
+const take = list => line = line.then(() => takeNow(list)).catch(e => say([e.message])); // files that are added while others are still being read wait for their turn
+async function takeNow(list) {
   if (!list.length || !window.DecompressionStream) return;
   if (stored) $('offline').hidden = true;
   tell('Reading files…'); problems = [];
@@ -603,7 +571,7 @@ async function take(list) {
 }
 async function wipe() { // the marks stay: they were made here, and each has its own Delete
   if (moving) endMove(false); dropEdit(); flat(); await bringBack();
-  opts = null; zone = null; G = null; GEO = null; photos = null; blocks = []; points = points.filter(p => p.mark); picked = chosen = null; setConv(null); startAt = 'me'; packed = false; problems = []; anchor = null; shadeOf = '';
+  opts = null; zone = null; G = null; GEO = null; photos = []; blocks = []; points = points.filter(p => p.mark); picked = chosen = null; setConv(null); startAt = 'me'; packed = false; problems = []; anchor = null; shadeOf = '';
   await store.set('field:pack', undefined); await store.set('field:extra', undefined);
   say([]); show(); draw();
 }

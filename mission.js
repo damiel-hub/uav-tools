@@ -68,20 +68,36 @@ function routeOf(r, o) { // the flight lines of a planned block
 
 // ---------- time and battery ----------
 
-const PARTS = [['take', 'Photos', [2]], ['go', 'Way', [1, 3]], ['up', 'Takeoff, landing', [0, 4]]]; // the pieces of the battery bar: colour, name, and which of trip.parts they stand for
+const PARTS = [['take', 'Photos', [2]], ['go', 'Way', [1, 3]], ['up', 'Takeoff, landing', [0, 4]]]; // the pieces of the battery bar: colour, name, and which of the five times in tripOf they stand for
 const HOME_SPEED = 10; // flying home, m/s: careful, because the drone slows down by itself in wind and near obstacles
-function tripOf(r, o) { // seconds for everything between takeoff and landing, and how much of a battery that is
-  const d = DRONES[o.drone], w = r.route, T = r.block.takeoff, home = r.home && !r.home.error ? r.home : null, alt = home ? home.alt : r.above, up = home ? Math.max(home.climb, alt) : r.above;
-  const parts = [
-    ['Take off and climb', 15 + up / d.up],
-    ['Fly to the first line', (T ? span(T, w.pts[0]) / r.speed : 0) + (up - alt) / d.down],
-    ['Take photos', w.seconds],
-    ['Fly home', (T ? span(w.pts[w.pts.length - 1], T) / HOME_SPEED : 0) + (up - alt) / d.up],
-    ['Descend and land', up / d.down + 25],
-  ];
-  const one = o.air * 60, extra = parts.reduce((s, p) => s + p[1], 0) - w.seconds, flights = extra + w.seconds <= one ? 1 : extra < one * 0.8 ? Math.ceil(w.seconds / (one - extra)) : Infinity, total = w.seconds + flights * extra; // every battery makes the way there and back once more
-  return { parts, extra, flights, minutes: total / 60, share: total / one, open: !T }; // open: without a takeoff point, the way there and back is missing
+function tripOf(r, o) { // seconds for everything between takeoff and landing, together and battery by battery, and how much of one battery that is
+  const d = DRONES[o.drone], w = r.route, P = w.pts, T = r.block.takeoff, home = r.home && !r.home.error ? r.home : null, alt = home ? home.alt : r.above, up = home ? Math.max(home.climb, alt) : r.above, one = o.air * 60;
+  const climb = 15 + up / d.up, land = up / d.down + 25, there = p => (T ? span(T, p) / r.speed : 0) + (up - alt) / d.down, back = p => (T ? span(p, T) / HOME_SPEED : 0) + (up - alt) / d.up, last = P[P.length - 1];
+  const whole = [climb, there(P[0]), w.seconds, back(last), land], sum = five => five.reduce((s, v) => s + v, 0);
+  const each = sum(whole) <= one ? [{ five: whole, pts: P, lines: [1, w.lines] }] : cutUp(); // for each battery: its five times, the way it flies along the lines, and the first and the last of them
+  function cutUp() { // a battery takes photos until it has to go home, and the next one goes on from there → like each, or [] when too little is left for photos
+    const stops = [[P[0], 0]], list = []; // where the drone is, and when; twice at a turn, because that takes time
+    for (let i = 1, t = 0; i < P.length; i++) { t += span(P[i - 1], P[i]) / r.speed; stops.push([P[i], t]); if (i < P.length - 1) stops.push([P[i], t += corner(r.speed)]); }
+    const k = w.seconds / stops[stops.length - 1][1]; for (const s of stops) s[1] *= k;
+    const lineOf = i => Math.floor((i + 1) / 4) + 1, cut = (from, to, at, end) => [at, ...stops.filter(([p, t], i) => t > from && t < to && p !== stops[i - 1]?.[0]).map(s => s[0]), end]; // two ends to a line, two stops to an end
+    for (let at = P[0], done = 0, i = 1, line = 1; ;) {
+      const out = there(at), room = one - climb - out - land, fits = ([p, t]) => t - done + back(p) <= room;
+      if (fits([last, w.seconds])) return [...list, { five: [climb, out, w.seconds - done, back(last), land], pts: cut(done, w.seconds, at, last), lines: [line, w.lines] }];
+      while (i < stops.length - 1 && fits(stops[i])) i++;
+      const [a, b] = [stops[i - 1][1] > done ? stops[i - 1] : [at, done], stops[i]], on = f => [[0, 1].map(k => a[0][k] + (b[0][k] - a[0][k]) * f), a[1] + (b[1] - a[1]) * f];
+      let lo = 0, hi = 1; for (let n = 0; n < 30; n++) { const f = (lo + hi) / 2; if (fits(on(f))) lo = f; else hi = f; }
+      const [p, t] = on(lo);
+      if (t - done < one * 0.2) return [];
+      list.push({ five: [climb, out, t - done, back(p), land], pts: cut(done, t, at, p), lines: [line, lineOf(i)] }); at = p; done = t; line = lineOf(i);
+    }
+  }
+  const flights = each.length || Infinity, total = each.length ? each.reduce((s, x) => s + sum(x.five), 0) : Infinity;
+  const parts = ['Take off and climb', 'Fly to the first line', 'Take photos', 'Fly home', 'Descend and land'].map((name, i) => [name, each.length ? each.reduce((s, x) => s + x.five[i], 0) : whole[i]]);
+  return { parts, each, flights, minutes: total / 60, share: total / one, open: !T }; // open: without a takeoff point, the way there and back is missing
 }
+
+const turnedRound = (r, o) => { const n = { ...r, block: { ...r.block, rev: !r.block.rev }, route: { ...r.route, pts: [...r.route.pts].reverse(), lonlat: [...r.route.lonlat].reverse() } }; n.trip = tripOf(n, o); return n; }; // the same lines from the other end
+const savedByReverse = (r, o) => { const s = Math.round((r.trip.minutes - turnedRound(r, o).trip.minutes) * 60); return s >= 5 && s < Infinity ? s : 0; }; // seconds; less than 5 are not worth a word
 
 function addMission(r, o) { // everything a planned block needs beyond its height
   const b = r.block, d = DRONES[o.drone];
@@ -107,20 +123,30 @@ function homeOf(r, o) { // numbers for the controller, from the takeoff point of
 // ---------- mission file ----------
 // Written after DJI's description of the format (github.com/dji-sdk/Cloud-API-Doc, dji-wpml): template.kml holds the settings, from which Pilot 2 makes its lines; waylines.wpml holds the lines.
 
-function whyNot(r) { // reasons for not writing a mission file; empty when all is well
+const NO_START = 'ALT mode counts from the takeoff point, which is not set';
+const NEARBY = 500; // m around a block in which somebody will take off
+function startOf(r, o) { // {climb: Safe Takeoff and RTH altitude for the file, guess, ...}. DJI's format needs both, above the place of takeoff, but not the place itself: where the drone really takes off is what counts
+  if (r.home) return r.home;
+  if (r.guess) return r.guess;
+  const [a, b, c, d] = grow(r.block.box, NEARBY), list = []; // without a takeoff point: as from the lowest ground nearby. From any higher place the drone then also stays at least as high as its lines
+  for (let y = b; y <= d; y += 8) for (let x = a; x <= c; x += 8) { const z = heightAt(x, y); if (z !== null) list.push(z); }
+  const low = Float64Array.from(list).sort()[Math.floor(list.length / 1000)];
+  return r.guess = { climb: Math.max(Math.ceil(r.h - low), Math.ceil(o.clear)), guess: true };
+}
+function whyNot(r) { // reasons for not writing a mission file; empty when all is well. A missing takeoff point is none, except in ALT mode
   return [
-    ...(!r.route.simple ? ['it has a hole or several parts'] : []), ...(!r.block.takeoff ? ['it has no takeoff point'] : r.home.error ? [r.home.error] : []),
+    ...(!r.route.simple ? ['it has a hole or several parts'] : []), ...(!r.block.takeoff ? r.block.heights === 'alt' ? [NO_START] : [] : r.home.error ? [r.home.error] : []),
     ...(r.near ? [`${areaText(r.near)} is too close to the ground`] : r.route.outside > 0 ? ['its flight lines come too close to the ground'] : []), ...(r.unseen.length ? ['part of the terrain is missing'] : []), ...(r.home?.climb < r.home?.need ? ['its RTH altitude is too low'] : []),
     ...(r.speed > r.fastest + 0.05 ? ['it is too fast'] : []), ...(r.trip.flights === Infinity ? ['the takeoff point is too far away'] : []),
   ];
 }
 function missionFiles(r, o, now) { // {template, waylines}
-  const b = r.block, d = DRONES[o.drone], w = r.route, home = r.home, last = w.lonlat.length - 1, asl = o.heights !== 'alt', E = r.h + r.n, num = (v, k = 2) => String(+v.toFixed(k));
+  const b = r.block, d = DRONES[o.drone], w = r.route, home = startOf(r, o), last = w.lonlat.length - 1, asl = o.heights !== 'alt', E = r.h + r.n, num = (v, k = 2) => String(+v.toFixed(k));
   const el = (name, ...inside) => `<wpml:${name}>${/^</.test(inside[0] ?? '') ? `\n${inside.join('\n')}\n` : inside.join('')}</wpml:${name}>`, file = body => `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:wpml="http://www.dji.com/wpmz/${d.wpml.version}">\n<Document>\n${body.join('\n')}\n</Document>\n</kml>\n`;
   // ASL: the drone flies the ellipsoidal height E, and Pilot 2 shows it as sea-level height by EGM96. ALT: height above the place of takeoff
-  const shown = asl ? E - (inGrid(EGM, ...middle(b)) ?? 0) : home.alt, flown = asl ? E : home.alt, [lon, lat] = proj.toLonLat(...b.takeoff);
+  const shown = asl ? E - (inGrid(EGM, ...middle(b)) ?? 0) : home.alt, flown = asl ? E : home.alt, [lon, lat] = b.takeoff ? proj.toLonLat(...b.takeoff) : [];
   const config = place => el('missionConfig', el('flyToWaylineMode', 'safely'), el('finishAction', 'goHome'), el('exitOnRCLost', 'executeLostAction'), el('executeRCLostAction', 'goBack'), el('takeOffSecurityHeight', home.climb),
-    ...(place ? [el('takeOffRefPoint', `${lat.toFixed(6)},${lon.toFixed(6)},${num(home.z + home.n)}`)] : []), el('globalTransitionalSpeed', num(Math.min(15, r.speed))), el('globalRTHHeight', home.climb),
+    ...(place && b.takeoff ? [el('takeOffRefPoint', `${lat.toFixed(6)},${lon.toFixed(6)},${num(home.z + home.n)}`)] : []), el('globalTransitionalSpeed', num(Math.min(15, r.speed))), el('globalRTHHeight', home.climb),
     el('droneInfo', el('droneEnumValue', d.wpml.drone), el('droneSubEnumValue', 0)), el('payloadInfo', el('payloadEnumValue', d.wpml.camera), el('payloadSubEnumValue', 0), el('payloadPositionIndex', 0)));
   const template = file([el('author', 'UAV Planner'), el('createTime', now), el('updateTime', now), config(true), '<Folder>', el('templateType', 'mapping2d'), el('templateId', 0),
     el('waylineCoordinateSysParam', el('coordinateMode', 'WGS84'), el('heightMode', asl ? 'EGM96' : 'relativeToStartPoint'), el('globalShootHeight', num(r.above)), el('surfaceFollowModeEnable', 0)), el('autoFlightSpeed', num(r.speed)),
@@ -154,8 +180,8 @@ function zip(files, now) { // [{name, text, or data as bytes}] → bytes. Stored
 }
 async function toKmz(r, o, now = Date.now()) { // the file for the controller. It is read back and checked against the terrain like a file from anywhere else before it is handed out
   const { template, waylines } = missionFiles(r, o, now), bytes = zip([{ name: 'wpmz/template.kml', text: template }, { name: 'wpmz/waylines.wpml', text: waylines }], now);
-  const inside = await unzip(bytes.buffer), text = n => new TextDecoder().decode(inside.find(f => f.name === n).data), m = readMission(r.name, text('template.kml'), text('waylines.wpml')), c = checkMission(m, { clear: o.clear - 2, plan: r, takeoff: { at: r.block.takeoff, z: r.home.z } });
-  const wrong = [...c.notes, ...(m.drone !== DRONES[o.drone].name ? [`the file is for ${m.drone}`] : []), ...(m.safe !== r.home.climb ? ['the safe takeoff altitude is wrong'] : []), ...(Math.abs(c.z - r.h) > (o.heights === 'alt' ? 0.6 : 0.2) ? [`the height is ${(c.z - r.h).toFixed(1)} m off`] : []), ...(c.path.length !== r.route.pts.length ? ['lines are missing'] : [])];
+  const inside = await unzip(bytes.buffer), text = n => new TextDecoder().decode(inside.find(f => f.name === n).data), m = readMission(r.name, text('template.kml'), text('waylines.wpml')), c = checkMission(m, { clear: o.clear - 2, plan: r, takeoff: r.home ? { at: r.block.takeoff, z: r.home.z } : null });
+  const wrong = [...c.notes, ...(m.drone !== DRONES[o.drone].name ? [`the file is for ${m.drone}`] : []), ...(m.safe !== startOf(r, o).climb ? ['the safe takeoff altitude is wrong'] : []), ...(Math.abs(c.z - r.h) > (o.heights === 'alt' ? 0.6 : 0.2) ? [`the height is ${(c.z - r.h).toFixed(1)} m off`] : []), ...(c.path.length !== r.route.pts.length ? ['lines are missing'] : [])];
   if (wrong.length) throw new Error(wrong.join('. '));
   return bytes;
 }
