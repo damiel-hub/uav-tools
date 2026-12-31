@@ -609,10 +609,13 @@ function usePack(head) {
 }
 const tell = text => say([], text);
 let stored = false;                // the app itself is kept on this phone
+let version = '', newer = false;   // when this version was put on the website, and whether a newer one is already stored here
+const renew = btn('Update', 'data-renew class="main"');
 let shownData = null;
 function showData() { // what is on this phone, at the end of the first tab
   const marks = points.filter(p => p.mark).length, count = points.length - marks, any = packed || blocks.length || count; $('start').hidden = !!any; $('data').hidden = !any;
-  const html = any ? `<span>${blocks.length} block${blocks.length === 1 ? '' : 's'}, ${count} point${count === 1 ? '' : 's'}${G || photos.length ? stored ? ', works offline' : '' : ', no offline map'}</span>${btn('Remove', 'data-clear class="push"')}` : stored ? '<span>The app is stored on this phone and opens without a network.</span>' : ''; if (!any && stored) $('data').hidden = false;
+  let html = any ? `<span>${blocks.length} block${blocks.length === 1 ? '' : 's'}, ${count} point${count === 1 ? '' : 's'}${G || photos.length ? stored ? ', works offline' : '' : ', no offline map'}</span>${btn('Remove', 'data-clear class="push"')}` : stored ? '<span>The app is stored on this phone and opens without a network.</span>' : ''; if (!any && stored) $('data').hidden = false;
+  if (version || newer) html += `<p class="mut ver">${newer ? 'A new version is ready.' : `Version ${version}`}</p>${newer ? renew : ''}`;
   if (html !== shownData && !(any && $('data').querySelector('[data-sure]'))) $('data').innerHTML = shownData = html; // not while the button waits for its second tap
 }
 let line = Promise.resolve();
@@ -652,6 +655,7 @@ async function wipe() { // the marks stay: they were made here, and each has its
 
 $('files').addEventListener('change', async e => { const list = [...e.target.files]; e.target.value = ''; await take(list); });
 $('status').addEventListener('click', e => { if (e.target.closest('[data-shut]')) hush(); else if (e.target.closest('[data-undo]') && undo) { const back = undo; undo = null; back(); hush(); show(); draw(); } });
+document.addEventListener('click', e => { if (!e.target.closest('[data-renew]')) return; if (shaping && !endEdit(true)) return; location.reload(); });
 $('data').addEventListener('click', e => {
   const b = e.target.closest('[data-clear]');
   if (!b) return;
@@ -768,11 +772,16 @@ $('fname').addEventListener('focus', () => $('fname').select());
 for (const id of ['fname', 'fnote']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $(id).blur(); });
 $('moveset').addEventListener('click', () => endMove(true)); $('movestop').addEventListener('click', () => endMove(false));
 
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'newer' && !newer) { newer = true; if (ready) tellNewer(); } });
+let ready = false;                 // everything that was kept here is open
+function tellNewer() { showData(); if (!shaping && !moving && !$('status').textContent) say([], '', `A new version is ready.${renew}`); } // it waits under Here as well
+let looked = Date.now();           // an app that is only brought back to the front is not opened anew, so it asks by itself
+document.addEventListener('visibilitychange', () => { if (document.hidden || !navigator.onLine || Date.now() - looked < 6e5) return; looked = Date.now(); navigator.serviceWorker?.controller?.postMessage('look'); });
 async function keepOffline() { // the first time it is opened from the home screen, the app is stored; after that it needs no network
   const note = text => { $('offline').textContent = text; $('offline').hidden = !text; };
   if (!location.protocol.startsWith('http') || !navigator.serviceWorker) return;
   if (apple && !navigator.standalone) return note('To use it without a network: tap Share, then Add to Home Screen, and open it once from there.'); // Safari and the home screen keep separate data
-  try { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; navigator.storage?.persist?.(); stored = true; showData(); if (!navigator.standalone && !matchMedia('(display-mode: standalone)').matches && !packed) note('For an icon, choose Add to Home screen in the browser menu.'); } catch { note('Not stored yet. Open it once more where there is a network.'); }
+  try { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; navigator.storage?.persist?.(); stored = true; if (navigator.serviceWorker.controller) try { const t = new Date(await (await fetch('version')).text()); if (+t) version = when(t); } catch { /* the first time */ } showData(); if (!navigator.standalone && !matchMedia('(display-mode: standalone)').matches && !packed) note('For an icon, choose Add to Home screen in the browser menu.'); } catch { note('Not stored yet. Open it once more where there is a network.'); }
 }
 
 (async () => {
@@ -786,6 +795,6 @@ async function keepOffline() { // the first time it is opened from the home scre
   } catch (e) { problems.push(`The saved files could not be opened: ${e.message}`); }
   try { const marks = await store.get('field:marks') || []; if (marks.length) adopt(...marks[0].lonlat); points.push(...marks.map(({ lonlat, ...p }) => ({ ...p, at: proj.fromLonLat(...lonlat) }))); } catch (e) { problems.push(`The marks could not be opened: ${e.message}`); }
   showConvert(); say(problems); show(); fit(); somewhere(); draw();
-  keepOffline();
+  ready = true; if (newer) tellNewer(); keepOffline();
   try { if ((await navigator.permissions.query({ name: 'geolocation' })).state === 'granted') startGps(); } catch { /* older Safari cannot say; the button still works */ }
 })();

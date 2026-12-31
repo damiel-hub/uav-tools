@@ -78,6 +78,8 @@ To use the planner without a website, open `index.html` from this folder.
 
 After that it opens without a network. Send the `.fieldpack` from the planner to the phone, and add it with **Add files**, or later with **+**. If it arrives as a `.zip`, unzip it first.
 
+The app looks for a newer version when it is opened with a network, and shows **Update** once all of it is stored. The end of **Here** says which version is running. Files, marks and changes on the phone stay.
+
 ## The phone app
 
 The five signs at the top of the panel are, from left to right: **Here** (a dot), **Points** (a pin), **Blocks** (an outline), **Flight** (a drone) and **Convert** (two arrows). The open one shows its name.
