@@ -190,6 +190,7 @@ function gcpGroups(list) { // the same for the points, the nearest group first
   const at = new Map(list.map((p, i) => [p, i])), out = [...all.values()]; if (out.length < 2 && !isNamed(out[0]?.id)) return null;
   return me ? out.sort((a, b) => at.get(a.list[0]) - at.get(b.list[0])) : out.sort((a, b) => fixed.indexOf(a.id) - fixed.indexOf(b.id));
 }
+const allShut = groups => !!groups && groups.every(g => folded.has(g.id)); // then only the names of the groups are left, and the head has nothing else to say
 function foldGroup(id) { if (folded.has(id)) folded.delete(id); else folded.add(id); keepGroups(); show(); }
 function seeGroup(id, on) { if (on) hidden.delete(id); else hidden.add(id); page.seen++; keepGroups(); show(); draw(); }
 const places = p => [...((p.polys ? blockGroups(blocks) : gcpGroups(points)) || []).filter(g => !fixed.includes(g.id)), { id: 'new', label: 'New group' }, ...(p.group ? [{ id: '', label: p.mark ? 'Marks' : 'No group' }] : [])]; // where it can be put
@@ -249,8 +250,9 @@ function showList() {
   const list = typed ? [typed] : found, where = at => esc(blocks.filter(b => contains(b, at)).map(b => b.name).join(', ') || 'none');
   $('plist').hidden = !list.length; $('none').hidden = !!list.length;
   $('none').textContent = q ? 'No point has this name. For a place, type latitude and longitude, or E and N.' : 'No points yet. Add files with +, or type coordinates.';
-  put($('phead'), list.length ? heads('Point', me ? 'Distance' : `${esc(proj.name)} E, N`, me ? 'Direction' : 'Block') : '');
-  lines($('plist'), list, p => { const d = me && bearing(me.at, p.at); return [p.name, noteOf(p), d ? distText(d.dist) : metres(p.at, 0), d ? d.text : where(p.at), chosen && chosen.p === p]; }, q || onlyMarks ? null : gcpGroups(list)); // what was searched for is never put away
+  const groups = q || onlyMarks ? null : gcpGroups(list), shut = allShut(groups); // what was searched for is never put away
+  put($('phead'), !list.length ? '' : shut ? heads('Point') : heads('Point', me ? 'Distance' : `${esc(proj.name)} E, N`, me ? 'Direction' : 'Block'));
+  lines($('plist'), list, p => { const d = me && bearing(me.at, p.at); return [p.name, noteOf(p), d ? distText(d.dist) : metres(p.at, 0), d ? d.text : where(p.at), chosen && chosen.p === p]; }, groups);
 }
 function showCalc() { // conv is what was typed here; it has nothing to do with what is selected on the map
   const at = conv?.at, dem = at ? demEh(at) : null, n = at ? geoidAt(...at) : null, eh = $('eh').value.trim() === '' ? null : Number($('eh').value), gap = eh === null || dem === null ? 0 : Math.abs(eh - dem), lost = !at && $('cq').value.trim() && $('hits').hidden;

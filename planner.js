@@ -415,7 +415,7 @@ for (const k in SUMS) TIPS[k] = () => { // the same, drone by drone
 };
 function showTable() { // the cells are changed in place, or a field would lose the cursor while someone types in it
   const t = $('table'), all = tree(), names = all.map(g => `${g.id} ${folded.has(g.id)} ${g.list.map(b => `${blocks.indexOf(b)} ${b.name}`).join('\n')}`).join('\n');
-  $('all').hidden = !blocks.length;
+  $('all').hidden = !blocks.length; t.classList.toggle('shut', all.length > 0 && all.every(g => g.name && folded.has(g.id)));
   if (t.dataset.names !== names) {
     t.dataset.names = names;
     t.innerHTML = `<thead><tr>${HEAD.map(([h, tip]) => `<th scope="col"${tip ? ` data-tip="${esc(tip)}"` : ''}>${h}</th>`).join('')}</tr></thead><tbody>${all.map(g => (g.name ? groupLine(g, 4, '<td></td><td></td><td></td>') : '') + (g.name && folded.has(g.id) ? [] : g.list).map(b => [b, blocks.indexOf(b)]).map(([b, i]) =>

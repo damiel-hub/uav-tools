@@ -57,8 +57,8 @@ function swapBlock(old, b) { blocks = blocks.map(x => x === old ? b : x); if (pi
 
 function showBlocks() {
   $('newblock').hidden = !canPlan(); $('noblock').hidden = !!blocks.length;
-  put($('bhead'), blocks.length ? heads('Block', me ? 'Distance' : 'Area', me ? 'Direction' : '') : '');
-  lines($('blist'), blocks, b => { const inside = me && contains(b, me.at), d = me && !inside && toEdge(b, me.at); return [b.name, b.note, inside ? 'You are in it' : d ? distText(d.dist) : areaText(b.ha), d ? d.text : '', b === zone || b === picked]; }, blockGroups(blocks));
+  const groups = blockGroups(blocks); put($('bhead'), !blocks.length ? '' : allShut(groups) ? heads('Block') : heads('Block', me ? 'Distance' : 'Area', me ? 'Direction' : ''));
+  lines($('blist'), blocks, b => { const inside = me && contains(b, me.at), d = me && !inside && toEdge(b, me.at); return [b.name, b.note, inside ? 'You are in it' : d ? distText(d.dist) : areaText(b.ha), d ? d.text : '', b === zone || b === picked]; }, groups);
 }
 function openBlock(b, look = true) {
   choose(null); zone = b; setCard(true); show(); draw();
