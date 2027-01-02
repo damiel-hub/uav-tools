@@ -43,6 +43,7 @@ dialog{width:min(420px,calc(100% - 24px));margin:calc(12px + env(safe-area-inset
 .tiles.three{grid-template-columns:repeat(3,1fr)}.tiles.three b{font-size:25px}#fuel{display:grid;gap:9px}#fuel button{gap:9px}
 #dials input{touch-action:pan-y;cursor:ew-resize;-webkit-user-select:none;user-select:none}#dials input:focus{-webkit-user-select:auto;user-select:auto}#dials .pulled{background:#e8f0fa;border-color:var(--act);color:var(--act)}
 #bubble{position:fixed;z-index:8;transform:translate(-50%,-100%);padding:4px 16px;border-radius:12px;background:#14181d;color:#fff;font-size:30px;font-weight:700;line-height:1.3;pointer-events:none;white-space:nowrap}
+.find{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}#menu [aria-checked=true]{font-weight:700;color:var(--act)}
 .pair{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px}div.f{display:grid;gap:3px;font-size:14px;color:var(--mut)}#height{display:grid;gap:7px}#height .seg{grid-template-columns:1fr 1fr}#height .seg button{padding:6px 2px;font-size:15px}
 .turn{display:grid;grid-template-columns:minmax(0,1fr) 46px 86px 46px;gap:6px;align-items:center;padding:5px 0;border-top:1px solid var(--line)}.turn label{line-height:1.25}.turn small{color:var(--mut)}.turn button{padding:0}.turn input{text-align:center;font-weight:700;padding:6px 2px}
 #cardhead h2{display:flex;align-items:center;gap:8px}#cardhead h2 .i{color:var(--act);width:25px;height:25px}
@@ -113,7 +114,7 @@ body.editing #tune{order:-1}body.editing #rec,body.editing #chip{display:none}#m
     </section>
     <section id="p-find" role="tabpanel" aria-labelledby="t-find" hidden>
       <div id="list" class="box">
-        <input id="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Name or coordinates" aria-label="Find a point by its name, or a place by its coordinates">
+        <div class="find"><input id="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Name or coordinates" aria-label="Find a point by its name, or a place by its coordinates"><button id="order" class="ib" type="button" data-icon="sort" aria-label="Order of the list"></button></div>
         <div id="which" class="seg" role="group" aria-label="Points to show" hidden><button type="button" data-which="all" aria-pressed="true">All points</button><button type="button" data-which="marks" aria-pressed="false">Marks</button></div>
         <div id="phead" class="phead"></div>
         <div id="plist" role="list"></div>
@@ -122,7 +123,7 @@ body.editing #tune{order:-1}body.editing #rec,body.editing #chip{display:none}#m
       </div>
     </section>
     <section id="p-place" aria-label="Selected place" hidden><div id="place" class="box"></div>
-      <div id="tune" class="box" hidden><label class="f">Name<input id="bname" maxlength="60" autocomplete="off" enterkeyhint="done"></label><label class="f">Note<input id="bnote" maxlength="200" autocomplete="off" enterkeyhint="done"></label><p class="mut">On the map, pull a corner, or a small dot to make a new one.</p><div id="dials"></div>
+      <div id="tune" class="box" hidden><label class="f">Name<input id="bname" maxlength="60" autocomplete="off" enterkeyhint="done"></label><label class="f">Note<input id="bnote" maxlength="200" autocomplete="off" enterkeyhint="done"></label><label class="f">Drone<select id="bdrone"></select></label><p class="mut">On the map, pull a corner, or a small dot to make a new one.</p><div id="dials"></div>
         <div class="row"><button id="tuneauto" type="button">Suggested settings</button></div></div></section>
     <section id="p-area" role="tabpanel" aria-labelledby="t-area" hidden>
       <div class="box"><div id="bhead" class="phead"></div><div id="blist" role="list"></div><p id="noblock" class="mut">No blocks yet. Add a field package with +.</p><button id="newblock" type="button" hidden>New block</button></div>

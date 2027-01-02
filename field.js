@@ -194,12 +194,12 @@ function blockGroups(list) { // [{id, label, list}], those without a group last.
   const names = [...new Set(list.map(b => b.group || ''))].sort((a, b) => !a - !b || a.localeCompare(b, 'en', { numeric: true }));
   return names.some(Boolean) ? names.map(n => ({ id: `b:${n}`, label: n || 'No group', list: list.filter(b => (b.group || '') === n) })) : null;
 }
-function gcpGroups(list) { // the same for the points, the nearest group first
+function gcpGroups(list) { // the same for the points, in the order of their first lines: the nearest group, or the one with the newest mark
   const labels = new Map([['p:start', 'Takeoff points'], ['p:mark', 'Marks']]), all = new Map();
   for (const g of pointGroups(list.filter(p => !fixed.includes(groupId(p))).map(p => ({ name: firstName(p), group: p.group })))) all.set(`p:${g.key}`, { id: `p:${g.key}`, label: g.label, list: [] });
   for (const p of list) { const id = groupId(p); if (!all.has(id)) all.set(id, { id, label: labels.get(id), list: [] }); all.get(id).list.push(p); }
   const at = new Map(list.map((p, i) => [p, i])), out = [...all.values()]; if (out.length < 2 && !isNamed(out[0]?.id)) return null;
-  return me ? out.sort((a, b) => at.get(a.list[0]) - at.get(b.list[0])) : out.sort((a, b) => fixed.indexOf(a.id) - fixed.indexOf(b.id));
+  return me || orderNow() !== 'near' ? out.sort((a, b) => at.get(a.list[0]) - at.get(b.list[0])) : out.sort((a, b) => fixed.indexOf(a.id) - fixed.indexOf(b.id));
 }
 const allShut = groups => !!groups && groups.every(g => folded.has(g.id)); // then only the names of the groups are left, and the head has nothing else to say
 function foldGroup(id) { if (folded.has(id)) folded.delete(id); else folded.add(id); keepGroups(); show(); }
@@ -252,18 +252,29 @@ function lines(el, list, tell, groups) { // the lines of a list; tell: item → 
   put(el, groups ? groups.map(g => { const shut = folded.has(g.id), off = hidden.has(g.id); return `<div class="grp${off ? ' off' : ''}" data-g="${esc(g.id)}"><button type="button" class="fold" aria-expanded="${!shut}"><b>${esc(g.label)}</b><span>${g.list.length}</span></button><label class="see"><input type="checkbox" data-see${off ? '' : ' checked'} aria-label="Show ${esc(g.label)} on the map"></label></div>${shut ? '' : `<div class="in">${g.list.map(p => line(p, at.get(p))).join('')}</div>`}`; }).join('') : list.map(line).join(''));
 }
 let onlyMarks = false;             // the list shows my marks only
+const ORDERS = { near: ['Nearest first', 'Distance', '▲'], new: ['Newest first', 'Saved', '▼'], old: ['Oldest first', 'Saved', '▲'], name: ['By name', 'Point', '▲'] }; // the orders of the list: name, and the head that carries the sign
+const order = { all: 'near', marks: 'new' }; // all points and my marks each keep their own
+try { const o = JSON.parse(localStorage.getItem('uav-order')); for (const k in order) if (ORDERS[o?.[k]]) order[k] = o[k]; } catch { /* nothing kept yet */ }
+const orderNow = () => order[onlyMarks ? 'marks' : 'all'], savedAt = p => p.mark?.time ?? p.edited ?? null; // savedAt: when I made a mark, or changed a planned point
+function inOrder(list) { // `points` itself is kept with the nearest first
+  const by = orderNow(), way = by === 'new' ? -1 : 1; if (by === 'near') return list;
+  return [...list].sort(by === 'name' ? byName : (a, b) => (savedAt(a) === null) - (savedAt(b) === null) || way * (savedAt(a) - savedAt(b)) || byName(a, b)); // planned points have no time, so they come last
+}
+function openOrders() {
+  const r = $('order').getBoundingClientRect(); $('menu').innerHTML = `<strong>Order</strong>${Object.entries(ORDERS).map(([k, [text]]) => btn(`${k === orderNow() ? icon('check') : '<span class="i"></span>'}${text}`, `role="menuitemradio" aria-checked="${k === orderNow()}" data-order="${k}"`)).join('')}`; putMenu(r.right, r.bottom - 10);
+}
 let typed = null;                  // the place that the coordinates in the search box stand for
 function showList() {
-  const q = $('q').value.trim(), mine = points.filter(p => p.mark || p.note || p.home), found = (onlyMarks &&= !!mine.length, onlyMarks ? mine : points).filter(p => p.name.toLowerCase().includes(q.toLowerCase()));
+  const q = $('q').value.trim(), mine = points.filter(p => p.mark || p.note || p.home), found = inOrder((onlyMarks &&= !!mine.length, onlyMarks ? mine : points).filter(p => p.name.toLowerCase().includes(q.toLowerCase())));
   $('which').hidden = !mine.length; $('shareall').hidden = !onlyMarks;
   for (const b of $('which').children) { b.setAttribute('aria-pressed', (b.dataset.which === 'marks') === onlyMarks); if (b.dataset.which === 'marks') b.textContent = `${mine.some(p => !p.mark) ? 'Marks, changes' : 'Marks'} (${mine.length})`; }
   typed = q && !found.length ? typedPlace(q) : null; if (typed) typed.name = 'Typed position';
   const list = typed ? [typed] : found, where = at => esc(blocks.filter(b => contains(b, at)).map(b => b.name).join(', ') || 'none');
   $('plist').hidden = !list.length; $('none').hidden = !!list.length;
   $('none').textContent = q ? 'No point has this name. For a place, type latitude and longitude, or E and N.' : 'No points yet. Add files with +, or type coordinates.';
-  const groups = q || onlyMarks ? null : gcpGroups(list), shut = allShut(groups); // what was searched for is never put away
-  put($('phead'), !list.length ? '' : shut ? heads('Point') : heads('Point', me ? 'Distance' : `${esc(proj.name)} E, N`, me ? 'Direction' : 'Block'));
-  lines($('plist'), list, p => { const d = me && bearing(me.at, p.at); return [p.name, noteOf(p), d ? distText(d.dist) : metres(p.at, 0), d ? d.text : where(p.at), chosen && chosen.p === p]; }, groups);
+  const groups = q || onlyMarks ? null : gcpGroups(list), shut = allShut(groups), by = orderNow(), timed = by === 'new' || by === 'old', [, column, sign] = ORDERS[by], head = text => text === column ? `${text} ${sign}` : text; // what was searched for is never put away
+  put($('phead'), !list.length ? '' : shut ? heads('Point') : heads(head('Point'), me ? head('Distance') : `${esc(proj.name)} E, N`, timed ? head('Saved') : me ? 'Direction' : 'Block'));
+  lines($('plist'), list, p => { const d = me && bearing(me.at, p.at); return [p.name, noteOf(p), d ? distText(d.dist) : metres(p.at, 0), timed ? savedAt(p) ? when(savedAt(p)) : '' : d ? d.text : where(p.at), chosen && chosen.p === p]; }, groups);
 }
 function showCalc() { // conv is what was typed here; it has nothing to do with what is selected on the map
   const at = conv?.at, dem = at ? demEh(at) : null, n = at ? geoidAt(...at) : null, eh = $('eh').value.trim() === '' ? null : Number($('eh').value), gap = eh === null || dem === null ? 0 : Math.abs(eh - dem), lost = !at && $('cq').value.trim() && $('hits').hidden;
@@ -703,7 +714,7 @@ $('chip').addEventListener('click', e => { const b = e.target.closest('button');
 $('startat').addEventListener('click', e => { const b = e.target.closest('[data-from]'); if (b) { startAt = b.dataset.from; show(); } }); // the height follows: the phone's own where I stand, the DEM elsewhere
 $('cardhead').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) { if (upright.matches && !sheet.now) snap(0.58); } else if ('drop' in b.dataset) choose(null); else if ('save' in b.dataset) endEdit(true); else if ('cancel' in b.dataset) endEdit(false); else if ('pen' in b.dataset) { if (chosen?.p) openForm({ p: chosen.p }); else if (zone) editBlock(zone); } else if (chosen?.p || zone) { const r = b.getBoundingClientRect(); openMenu(chosen?.p || zone, r.right, r.bottom - 10, true); } });
 $('which').addEventListener('click', e => { const b = e.target.closest('[data-which]'); if (b) { onlyMarks = b.dataset.which === 'marks'; showList(); } });
-$('shareall').addEventListener('click', shareMarks);
+$('shareall').addEventListener('click', shareMarks); $('order').addEventListener('click', openOrders);
 $('cq').addEventListener('focus', () => { untold = !conv; if (upright.matches) snap(0.88); }); $('cq').addEventListener('input', typeCalc);
 $('cq').addEventListener('keydown', e => { if (e.key !== 'Enter') return; const all = $('hits').hidden ? [] : $('hits').children; if (!conv && all.length === 1) all[0].click(); else $('cq').blur(); });
 $('hits').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) setConv(asPlace(offered[b.dataset.i])); });
@@ -789,7 +800,7 @@ canvas.addEventListener('pointermove', e => { if (holdAt && Math.hypot(e.clientX
 for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, endHold);
 canvas.addEventListener('contextmenu', e => { e.preventDefault(); const p = e.pointerType === 'mouse' && !moving && !shaping && thingAt(under(e)); if (p) openMenu(p, e.clientX, e.clientY, false, under(e)); });
 
-$('menu').addEventListener('click', e => { const b = e.target.closest('[data-do],[data-to]'), p = menuFor; if (!b || !p) return; const at = menuAt; shutMenu(); if (b.dataset.to !== undefined) return regroup([p], b.dataset.to); actsOf(p)[b.dataset.do][2](p, at); });
+$('menu').addEventListener('click', e => { const o = e.target.closest('[data-order]')?.dataset.order; if (o) { order[onlyMarks ? 'marks' : 'all'] = o; try { localStorage.setItem('uav-order', JSON.stringify(order)); } catch { /* private window */ } shutMenu(); $('scroll').scrollTop = 0; return showList(); } const b = e.target.closest('[data-do],[data-to]'), p = menuFor; if (!b || !p) return; const at = menuAt; shutMenu(); if (b.dataset.to !== undefined) return regroup([p], b.dataset.to); actsOf(p)[b.dataset.do][2](p, at); });
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#menu')) shutMenu(); }, true);
 addEventListener('keydown', e => { if (e.key === 'Escape') shutMenu(); });
 $('rec').addEventListener('click', record);

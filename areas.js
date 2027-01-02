@@ -67,7 +67,8 @@ function openBlock(b, look = true) {
 }
 function blockFacts(b, r, n) { // what is known about a block, as a list like that of a point
   const high = b.h === undefined ? '' : [['EH', b.h + n], ['OH', b.h]].map(([k, v]) => `<dt>Flight height ${k}</dt><dd class="copy">${v.toFixed(1)} m${btn(icon('copy'), `data-copy="${v.toFixed(1)}" title="Copy" aria-label="Copy flight height ${k}"`)}</dd>`).join(''), row = ([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`;
-  return `<dl class="facts">${high}${[...(b.group ? [['Group', b.group]] : []), ['Area', areaText(b.ha)], ...(b.gsd ? [['Ortho GSD', `${b.gsd.toFixed(2)} cm`]] : []), ...(r ? [['Safe distance', `${optsOf(b).clear} m`], ['Side, front overlap', `${r.side}%, ${r.front}%`], ['Speed', `${r.speed} m/s`], ['Line direction', `${Math.round(r.route.dir)}°`], ['Photos', String(r.route.photos)], ['In the air', `${r.trip.open ? '≥ ' : ''}${r.trip.minutes.toFixed(1)} min`], ['Battery', `${powerOf(r)}%`]] : [])].map(row).join('')}</dl>${r?.trip.open ? '<p class="mut">Time and battery without the way there and back. Flight counts them from your takeoff point.</p>' : ''}`;
+  const craft = DRONES[b.drone || opts?.drone]?.name;
+  return `<dl class="facts">${high}${[...(craft ? [['Drone', craft]] : []), ...(b.group ? [['Group', b.group]] : []), ['Area', areaText(b.ha)], ...(b.gsd ? [['Ortho GSD', `${b.gsd.toFixed(2)} cm`]] : []), ...(r ? [['Safe distance', `${optsOf(b).clear} m`], ['Side, front overlap', `${r.side}%, ${r.front}%`], ['Speed', `${r.speed} m/s`], ['Line direction', `${Math.round(r.route.dir)}°`], ['Photos', String(r.route.photos)], ['In the air', `${r.trip.open ? '≥ ' : ''}${r.trip.minutes.toFixed(1)} min`], ['Battery', `${powerOf(r)}%`]] : [])].map(row).join('')}</dl>${r?.trip.open ? '<p class="mut">Time and battery without the way there and back. Flight counts them from your takeoff point.</p>' : ''}`;
 }
 function zonePage() {
   const b = zone, f = known(b), r = f?.r, n = geoidAt(...middle(b)) ?? 0, inside = me && contains(b, me.at), d = me && !inside && toEdge(b, me.at), coarse = r && r.h > r.hi + 0.05, bad = f?.why ? [f.why] : r ? faults(r) : b.ok === false ? ['the planner found problems'] : [];
@@ -87,8 +88,9 @@ function flyBlock(b) { picked = b; zone = null; openTab('fly'); show(); fit([b])
 // ---------- height, overlap, speed ----------
 
 const DIALS = { clear: ['Safe distance', 'from ground and walls, m', 5, () => clearOf(zone), () => [0, 100]], height: ['Flight height', 'EH, m', 1, r => (r.h + r.n).toFixed(1), () => [-400, 9000]], side: ['Side overlap', '%', 5, r => r.side, () => [1, 95]], front: ['Front overlap', '%', 5, r => r.front, () => [1, 95]], speed: ['Speed', 'm/s', 0.5, r => r.speed, () => [1, DRONES[optsOf(zone).drone].most]], dir: ['Line direction', '°', 5, r => Math.round(r.route.dir), () => [0, 179]] };
-let shaping = null;                // the block that is being changed: {old: as it was, or null for a new one, b: as it is now, r: its flight, why: what is wrong, broken: the outline cannot be used, want: numbers that wait to be worked out, sel: the corner that was touched last, hand: the corner under the finger}
+let shaping = null;                // the block that is being changed: {old: as it was, or null for a new one, b: as it is now, r: its flight, craft: another drone was chosen just now, why: what is wrong, broken: the outline cannot be used, want: numbers that wait to be worked out, sel: the corner that was touched last, hand: the corner under the finger}
 $('dials').innerHTML = Object.entries(DIALS).map(([k, [name, unit]]) => `<div class="turn"><label for="dial-${k}">${name} <small>${unit}</small></label>${btn(icon('minus'), `data-turn="${k}" data-by="-1" aria-label="Less: ${name}"`)}<input id="dial-${k}" data-dialkey="${k}" type="number" inputmode="decimal" step="any">${btn(icon('plus'), `data-turn="${k}" data-by="1" aria-label="More: ${name}"`)}</div>`).join('');
+$('bdrone').innerHTML = Object.entries(DRONES).map(([k, d]) => `<option value="${k}">${d.name}</option>`).join('');
 const freeBlock = () => { let i = 1; while (blocks.some(b => b.name === `Block ${i}`)) i++; return `Block ${i}`; };
 function editBlock(old, at) { // name, outline and settings together. Without a block: a new one, a square in the middle of the map
   if (!canPlan()) return old ? openForm({ p: old }) : news('This needs a field package with terrain.');
@@ -108,6 +110,7 @@ function editFlown() { // from the Flight tab, and back to it, with the same tak
 }
 function showTune() {
   const s = shaping; $('tune').hidden = !s; if (!s) return;
+  if (document.activeElement !== $('bdrone')) $('bdrone').value = s.want.drone || optsOf(s.b).drone;
   for (const [k, d] of Object.entries(DIALS)) { const box = $(`dial-${k}`), v = s.want[k] !== undefined ? s.want[k] : s.r ? d[3](s.r) : known(s.b)?.r ? d[3](known(s.b).r) : s.b[k] ?? box.value; if (box !== document.activeElement) box.value = v; }
 }
 const cleanName = t => t.replace(/[,;\s"]+/g, ' ').trim();
@@ -128,7 +131,8 @@ function judgeNow() { // how the block would fly as it is now
   clearTimeout(s.timer); s.timer = 0; if (s.hand) return;
   if (Object.keys(s.want).length) { const b = { ...s.b, ...s.want }; s.want = {}; swapBlock(s.b, b); s.b = b; }
   s.r = null; s.why = s.broken;
-  if (!s.why) try { if (s.b.polys.flat().some(crosses)) throw new Error('The outline crosses itself'); s.r = flightOf(s.b); if (s.b !== s.old) settle(s.b); } catch (e) { s.why = e.message; }
+  if (!s.why) try { if (s.b.polys.flat().some(crosses)) throw new Error('The outline crosses itself'); s.r = flightOf(s.b); if (s.craft && s.b.speed !== undefined && s.r.speed > s.r.fastest + 0.05) { const b = { ...s.b, speed: undefined }; swapBlock(s.b, b); s.b = b; s.r = flightOf(b); } if (s.b !== s.old) settle(s.b); } catch (e) { s.why = e.message; } // a speed that only the other drone could fly goes
+  s.craft = false;
   if (scene.on) refreshRows();
   show(); draw();
 }
@@ -177,6 +181,7 @@ $('dials').addEventListener('pointermove', e => {
 for (const type of ['pointerup', 'pointercancel']) $('dials').addEventListener(type, () => { if (pullOn?.on) { pullOn.box.classList.remove('pulled'); $('bubble').hidden = true; } pullOn = null; });
 $('dials').addEventListener('change', e => { const k = e.target.dataset.dialkey, v = Number(e.target.value); if (!k) return; const [lo, hi] = DIALS[k][4](); if (e.target.value.trim() === '' || !(v >= lo && v <= hi)) return showTune(); tune({ [k]: v }); });
 $('dials').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+$('bdrone').addEventListener('change', e => { const v = e.target.value; e.target.blur(); if (!shaping || v === optsOf(shaping.b).drone) return; shaping.craft = true; tune({ drone: v, ...(shaping.r?.held ? {} : { kept: undefined, told: undefined }) }); }); // another camera: a height that follows the suggestion goes on following it, as in the planner
 $('tuneauto').addEventListener('click', () => tune({ clear: undefined, height: undefined, kept: undefined, told: undefined, side: opts.side, front: undefined, speed: undefined, dir: undefined }));
 for (const id of ['bname', 'bnote']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $(id).blur(); });
 
