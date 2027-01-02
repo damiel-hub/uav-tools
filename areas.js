@@ -4,7 +4,7 @@
 let opts = null;                   // settings that came with the package: drone, overlaps, safe distance...
 let zone = null;                   // the block whose page is open
 let zones = {};                    // what was changed here on the blocks of the package, by .id: {name, note, gone, shape, group: {to, was: in the package}}
-let rows = [], checks = [], shown = null; // for the 3D view: every block with its flight, and no mission files
+let rows = [], checks = [], shown = null; // for the 3D view: every block, with its flight as far as that is known, and no mission files
 const STANDARD = { drone: 'm3e', side: '80', front: '80', gsd: '5', air: '', heights: 'asl' };
 function readOpts(o) { const f = { ...STANDARD, ...o }; return { ...f, side: +f.side, front: +f.front, gsd: +f.gsd, clear, air: +f.air || DRONES[f.drone].air }; }
 const optsOf = b => optionsOf(opts, b), clearOf = b => b.clear ?? (opts ? optsOf(b).clear : clear);
@@ -63,7 +63,7 @@ function showBlocks() {
 function openBlock(b, look = true) {
   choose(null); zone = b; setCard(true); show(); draw();
   if (look) { if (upright.matches && sheet.now > 0.58) { snap(0.58); setTimeout(() => fit([b]), 280); } else fit([b]); }
-  if (canPlan() && !known(b)) setTimeout(() => { try { flightOf(b); } catch { /* the page says why */ } if (zone === b) { show(); draw(); } }, 60); // the page first, its lines a moment later
+  if (canPlan() && !known(b)) setTimeout(() => { try { flightOf(b); } catch { /* the page says why */ } if (scene.on) refreshRows(); if (zone === b) { show(); draw(); } }, 60); // the page first, its lines a moment later
 }
 function blockFacts(b, r, n) { // what is known about a block, as a list like that of a point
   const high = b.h === undefined ? '' : [['EH', b.h + n], ['OH', b.h]].map(([k, v]) => `<dt>Flight height ${k}</dt><dd class="copy">${v.toFixed(1)} m${btn(icon('copy'), `data-copy="${v.toFixed(1)}" title="Copy" aria-label="Copy flight height ${k}"`)}</dd>`).join(''), row = ([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`;
@@ -155,7 +155,7 @@ function endEdit(save) { // false when it cannot be saved
   if (!now) setCard(false);
   if (flight) { zone = null; setCard(false); ({ chosen, startAt, source, heightOf } = flight); }
   if (scene.on) refreshRows();
-  show(); draw(); if (now && !known(now)) try { flightOf(now); show(); draw(); } catch { /* the page says why */ }
+  show(); draw(); if (now && !known(now)) try { flightOf(now); if (scene.on) refreshRows(); show(); draw(); } catch { /* the page says why */ }
   return true;
 }
 $('dials').addEventListener('click', e => {
@@ -254,7 +254,7 @@ function reverseNow() {
   const old = trip.b, b = { ...old, rev: !old.rev }; swapBlock(old, b); trip = { ...trip, b, r: turnedRound(trip.r, optsOf(trip.b)) };
   keepZone(b, { shape: shapeOf(b) }); show(); draw();
 }
-function flightFrom(b, at) { const o = optsOf(b), r = addMission(plan({ ...b, takeoff: [...at] }, o), o); if (r.home.error) throw new Error(r.home.error); return r; }
+function flightFrom(b, at) { const o = optsOf(b), from = { ...b, takeoff: [...at] }, r = addMission(plan(from, o), o); b.t = from.t; if (r.home.error) throw new Error(r.home.error); return r; } // .t: what the terrain asks for does not depend on the takeoff point, so it is kept
 function homeNow(r, { at, P, c }) { const n = geoidAt(...at) ?? 0; Object.assign(r.home, { z: P - n, n, alt: c.alt, offset: c.offset, need: c.need, climb: c.climb }); r.trip = tripOf(r, optsOf(r.block)); } // with the numbers that are on the screen
 function fuelBar({ trip: t, route, block }) { // the same bar as in the planner
   if (!Number.isFinite(t.flights)) return '<p class="bad">This takeoff point is too far away for one battery.</p>';
@@ -284,24 +284,50 @@ page.target = () => chosen?.p;     // the point that stands out
 page.lead = () => shaping?.b || zone || inSight(); // the block that stands out
 page.spots = () => [...(menuFor?.here ? [{ at: menuFor.at, name: '', look: [8, '#fff', '#111', 3] }] : []), ...(conv && !card && !$('p-calc').hidden ? [{ at: conv.at, name: conv.name, look: [7, '#fff', '#111'] }] : []), ...(chosen && !chosen.p ? [{ at: chosen.at, name: chosen.name, look: [7, '#fff', '#111'] }] : []), ...(me ? [{ at: me.at, name: '', look: [8, '#1a73e8', '#fff', 3] }] : [])];
 function flightShown() { return !card && !moving && !shaping && !$('p-fly').hidden && flightNow && trip?.r && trip.b === flightNow.b ? trip.r : null; } // the flight of the Flight tab, while it is on the screen
-let rowsFor = '';                  // which way home the 3D view has
-function freshRows() { const r = flightShown(), key = r ? [r.block.name, !!r.block.rev, r.home.climb, r.home.z.toFixed(0), ...flightNow.at.map(v => v.toFixed(0))].join() : ''; if (key !== rowsFor) { rowsFor = key; refreshRows(); } }
+let rowsFor = null;                // the flight that the 3D view was made with: {r, climb, at}
+function freshRows() { // it is made again for another flight, or when the numbers from here have really changed: a phone that lies still gives another height every second
+  const r = flightShown(), old = rowsFor, same = !r || !old ? !r === !old : r.block.name === old.r.block.name && !r.block.rev === !old.r.block.rev && Math.abs(r.home.climb - old.climb) < 3 && span(flightNow.at, old.at) < 5;
+  if (same) return;
+  rowsFor = r && { r, climb: r.home.climb, at: flightNow.at }; refreshRows();
+}
 function paintFlight(u) { // the whole flight from the takeoff point: there, the lines, and back. The drone flies both ways straight
   const r = flightShown(); if (!r) return;
   drawFlight(flightNow.at, r, u);
   if (!chosen || startAt === 'me') return;
   spot(flightNow.at, 8, '#111');
 }
-function refreshRows() { const now = flightShown(); rows = blocks.filter(b => b.h !== undefined).flatMap(b => { try { return [now && b === flightNow.b ? { ...now, block: b, from: flightNow.at } : flightOf(b)]; } catch { return []; } }); }
+function refreshRows() {
+  const now = flightShown();
+  rows = blocks.filter(b => b.h !== undefined).flatMap(b => { if (now && b === flightNow.b) return [{ ...now, block: b, from: flightNow.at }]; const f = known(b); return f ? f.r ? [f.r] : [] : [plainOf(b)]; });
+  if (!looking && rows.some(r => r.seen === false)) lookDown();
+}
+const plains = new WeakMap();
+function plainOf(b) { // a block as the 3D view needs it while its page was never open: the outline at its height, and where that is too close to the ground. Its lines are worked out when it is tapped
+  const { clear } = optsOf(b), old = plains.get(b); if (old?.G === G && old.h === b.h && old.clear === clear) return old;
+  const [xa, ya, xb, yb] = b.box, C = G.cell, r = { plain: true, seen: false, G, clear, block: b, h: b.h, n: geoidAt(...middle(b)) ?? 0, near: 0, home: null, t: { X: xa, Y: yb, w: Math.ceil((xb - xa) / C), h: Math.ceil((yb - ya) / C) } };
+  plains.set(b, r); return r;
+}
+let looking = false;
+async function lookDown() { // the picture is there first; where such blocks are too close to the ground is added right after, a few at a time, so that it can be turned meanwhile
+  looking = true; await new Promise(f => setTimeout(f, 60)); let from = performance.now(), red = false;
+  for (let r; scene.on && (r = rows.find(r => r.seen === false));) {
+    r.seen = true; let t = null; try { if (r.G === G) t = tooCloseAt(r.block, r.clear, r.h); } catch { /* it reaches beyond the terrain */ }
+    if (t) { Object.assign(r, { t, close: t.close, near: t.near }); red = true; }
+    if (performance.now() - from > 12) { await new Promise(f => setTimeout(f, 8)); from = performance.now(); }
+  }
+  looking = false; if (red && scene.on) { rows = [...rows]; draw(); }
+}
 let solidFrom = null;              // how high the panel was before the 3D view
 function flat() { if (!scene.on) return; scene.close(); if (solidFrom && upright.matches && !sheet.now) snap(solidFrom); solidFrom = null; showPhoto = true; $('solid').textContent = '3D'; $('solid').setAttribute('aria-label', '3D view'); document.body.classList.remove('solid'); show(); draw(); }
 let opening = false;
 async function toSolid(box) {
   if (!canPlan() || opening) return;
   opening = true; page.moved(); if (view.r) view.r = 0;
-  for (const b of blocks) if (b.h !== undefined && !known(b)) { tell(`Working on ${b.name}…`); await new Promise(f => setTimeout(f, 20)); try { flightOf(b); } catch { /* left out */ } }
-  tell('Opening the 3D view…'); await new Promise(f => setTimeout(f, 20)); refreshRows(); hush(); opening = false;
+  tell('Opening the 3D view…'); await new Promise(f => setTimeout(f, 20));
+  const b = page.lead(); if (b?.h !== undefined) try { flightOf(b); } catch { /* left out */ } // the one that stands out comes with its lines
+  hush(); opening = false;
   if (!scene.open(box)) return say([scene.why]);
+  refreshRows(); scene.look(box);
   if (upright.matches) { solidFrom = sheet.now; snap(0); } // room for the picture
   $('solid').textContent = '2D'; $('solid').setAttribute('aria-label', 'Flat map'); document.body.classList.add('solid'); show(); draw();
 }

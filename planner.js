@@ -26,7 +26,7 @@ const tell = text => say([], text);
 // ---------- data ----------
 
 const keep = { // what is kept in this browser
-  work: () => store.set('planner:work', { crs: crsKey(proj), blocks: blocks.map(b => [b.name, b.polys, b.file, b.height, b.takeoff, settingsOf(b)]), points, missions, titles, sat, folded: [...folded], hidden: [...hidden], options: form() }),
+  work: () => store.set('planner:work', { crs: crsKey(proj), blocks: blocks.map(b => [b.name, b.polys, b.file, b.height, b.takeoff, settingsOf(b)]), points, missions, catchments, titles, sat, folded: [...folded], hidden: [...hidden], options: form() }),
   terrain: async (...names) => { for (const l of layers) if (names.includes(l.name)) await store.set(`planner:dem:${l.name}`, l.z); await store.set('planner:terrain', { list: layers.map(({ z, ...l }) => l) }); }, // names: layers with new heights
   geoid: () => store.set('planner:geoid', GEO ? { ...GEO, crs: crsKey(GEO.crs) } : undefined),
   photo: async (...names) => { for (const p of photos) if (names.includes(p.name)) await store.set(`planner:photo:${p.name}`, p); await store.set('planner:photos', photos.map(({ name, off }) => ({ name, off }))); }, // names: new photos
@@ -51,22 +51,30 @@ async function restore() {
     blocks = w.blocks.map(([name, polys, file, height, takeoff, own]) => rebuilt(name, polys, { file, height, ...own, takeoff: takeoff || w.takeoff?.at })); // the first version had one takeoff point for all blocks
     const back = w.blocks.filter(b => b[5]?.mine).length; if (back) first = remarks.push(`${back === 1 ? 'One outline that was' : `${back} outlines that were`} optimised with the last version ${back === 1 ? 'is yours again, because it' : 'are yours again, because they'} could miss some ground. Optimise all blocks now works another way`);
     if (w.options?.safe === undefined && w.options?.margin === undefined) earlier = { clear: +w.options?.clear || 30, lid: w.options?.approved ? undefined : LEGAL };
-    points = w.points; missions = w.missions || []; Object.assign(sat, w.sat); for (const [set, list] of [[folded, w.folded], [hidden, w.hidden]]) for (const id of list || []) set.add(id); titles = w.titles || {}; setForm(w.options);
+    points = w.points; missions = w.missions || []; catchments = w.catchments || []; Object.assign(sat, w.sat); for (const [set, list] of [[folded, w.folded], [hidden, w.hidden]]) for (const id of list || []) set.add(id); titles = w.titles || {}; setForm(w.options);
   }
   G = compose(layers, around()); setAnchor();
 }
 
-function around() { // the blocks, points and takeoff points, and AROUND metres more; null without any
+function around() { // the blocks, points and takeoff points, and AROUND metres more, and the catchments; null without any
   const spots = [...points.map(p => p.at), ...blocks.flatMap(b => b.takeoff ? [b.takeoff] : [])], list = [...blocks.map(b => b.box), ...spots.map(p => [...p, ...p])];
-  return list.length ? grow(join(list), AROUND) : null;
+  const all = more => join([...(list.length ? [grow(join(list), AROUND)] : []), ...catchments.map(c => grow(c.box, c.open ? more : RIM))]);
+  return !list.length && !catchments.length ? null : all(BEYOND.find(m => cellsIn(all(m)) <= MOST_CELLS) ?? RIM);
 }
+function unread() { // the DEMs that have more of a catchment than was read, and whose files are no longer at hand
+  const slack = 5 * CELL, list = catchments.filter(c => !c.big); if (!list.length || !G) return [];
+  const want = join(list.map(c => grow(c.box, c.open ? BEYOND[0] : RIM)));
+  const g = boxOf(G), side = i => i < 2 ? want[i] < g[i] - slack : want[i] > g[i] + slack; // where the terrain is too short
+  return layers.filter(l => !l.off && !demFiles.some(d => d.name === l.name)).filter(l => { const has = boxOf(l), all = l.whole || wides.filter(w => w.name === l.name).map(wideBox)[0], need = all && common(want, all); return all ? need && !within(need, has, slack) : [0, 1, 2, 3].some(i => side(i) && Math.abs(has[i] - g[i]) <= slack); }); // .whole: how far the file goes. Earlier versions did not keep that: then a DEM that ends just where all of the terrain ends was probably cut off there
+}
+function moveCatchments(old) { if (!catchments.length || sameCrs(old, proj)) return; const go = p => proj.fromLonLat(...old.toLonLat(...p)); catchments = catchments.map(c => { const rings = c.rings.map(r => r.map(go)), xs = rings[0].map(p => p[0]), ys = rings[0].map(p => p[1]); return { ...c, at: go(c.at), rings, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }; }); }
 function partOf(d) { // which part of a DEM to read: all of it when that is not too much, or else what lies around the blocks and under the other DEMs
   const near = around(), rest = layers.filter(l => l.name !== d.name).map(boxOf), base = near || rest.length ? join([...(near ? [near] : []), ...rest]) : null, own = outline(d);
   if (near && heavy(d) && common(near, own) && cellsIn(near) <= MOST_CELLS) return near;
   if (cellsIn(base ? join([base, own]) : own) <= MOST_CELLS) return own;
   if (base && cellsIn(base) <= MOST_CELLS) return base;
   if (!near) return null; // nothing planned yet: the overview is enough
-  if (cellsIn(near) > MOST_CELLS) throw new Error('The blocks are too far apart to load in one go. Plan them in separate groups');
+  if (cellsIn(near) > MOST_CELLS) throw new Error(catchments.length ? 'The blocks and the catchment are too far apart to load in one go. Remove the catchment: right-click inside it' : 'The blocks are too far apart to load in one go. Plan them in separate groups');
   return near;
 }
 const enough = d => { const l = layers.find(l => l.name === d.name), want = around() && common(around(), outline(d)); return !!l && (!want || within(want, boxOf(l), 5 * CELL)); }; // is everything around the blocks read
@@ -81,7 +89,7 @@ async function readMissing() { // the parts of the DEMs that are needed and not 
       const part = partOf(d); if (!part) continue;
       const l = await readLayer(d, part, tell), old = layers.find(l => l.name === d.name);
       if (!demFiles.includes(d)) continue; // it was taken out meanwhile
-      if (l) { const rest = layers.filter(l => l !== old), was = old || d.was; layers = was ? [...rest, { ...l, ...(old ? { kind: old.kind } : {}), first: was.first, off: was.off }] : slotIn(rest, l); fresh.push(d.name); } else if (!old) { demFiles = demFiles.filter(f => f !== d); problems.push(`${d.name} has no data around your blocks`); }
+      if (l) { l.whole = outline(d); const rest = layers.filter(l => l !== old), was = old || d.was; layers = was ? [...rest, { ...l, ...(old ? { kind: old.kind } : {}), first: was.first, off: was.off }] : slotIn(rest, l); fresh.push(d.name); } else if (!old) { demFiles = demFiles.filter(f => f !== d); problems.push(`${d.name} has no data around your blocks`); }
     } catch (e) { problems.push(e.message); }
   }
   if (fresh.length) await relay(...fresh);
@@ -126,7 +134,7 @@ async function takeOne(list, want, added) { // added: what came in so far, also 
       const other = d => !dems.some(n => n.name === d.name); // the same name again replaces the old one
       for (const d of dems) d.was = layers.find(l => l.name === d.name); // it keeps its place in the list
       demFiles = [...demFiles.filter(other), ...dems]; layers = layers.filter(other); wides = wides.filter(other);
-      if (!layers.length) { const d = [...dems].sort(rank)[0], before = proj; proj = d.crs || localCrs(d.t.x0 + d.t.levels[0].w * d.t.res[0] / 2, d.t.y1 - d.t.levels[0].h * d.t.res[1] / 2); reproject(before); if (!sameCrs(before, proj)) wides = []; } // the first DEM decides the projection
+      if (!layers.length) { const d = [...dems].sort(rank)[0], before = proj; proj = d.crs || localCrs(d.t.x0 + d.t.levels[0].w * d.t.res[0] / 2, d.t.y1 - d.t.levels[0].h * d.t.res[1] / 2); reproject(before); if (!sameCrs(before, proj)) { wides = []; moveCatchments(before); } } // the first DEM decides the projection
     }
     const fresh = await loadTerrain();
     if (dems.length && !fresh.length) await relay();
@@ -134,6 +142,7 @@ async function takeOne(list, want, added) { // added: what came in so far, also 
     added.push(...dems.filter(d => fresh.includes(d.name) || wides.some(g => g.name === d.name)).map(d => `${d.name} (terrain)`));
     const bits = dems.filter(d => { const l = layers.find(l => l.name === d.name); return heavy(d) && l && !wides.some(g => g.name === d.name) && !within(outline(d), boxOf(l), 5 * CELL); }); if (bits.length) remarks.push(`${nameList(bits)}: very fine, so only the part around your blocks was read`);
     if (dems.some(d => wides.some(g => g.name === d.name))) remarks.push('It is large, so all of it is on the map as an overview, and in full detail only around your blocks. Right-click the map and draw a block to load the detail there');
+    const guess = onlyAssumed(dems.map(d => d.name)); if (guess.length) remarks.push(`${nameList(guess)}: read as OH. The name does not say EH or OH, and there is nothing here to check it with. If it is EH, change that under Data`);
     if (dems.length && close.length > 1) remarks.push(`Where the DEMs overlap, ${close[0].name} is used, and the others fill its gaps. Drag them under Data to change that`);
   } catch (e) { problems.push(e.message); }
   for (const d of shots) try { // the newer survey lies on top. The same name again replaces the old one
@@ -148,7 +157,7 @@ async function takeOne(list, want, added) { // added: what came in so far, also 
 
 async function usePack(f) { // adds what is in the package to what is already here
   const old = { G, GEO, photos, proj }, head = await openPack(await f.arrayBuffer()), now = Date.now(), parts = [G && 'terrain', GEO && 'geoid', ...count(photos.length, 'photo')].filter(Boolean), shots = photos.map((p, i) => ({ ...p, name: p.name || `Photo ${i + 1}` }));
-  shadeOf = ''; reproject(old.proj);
+  shadeOf = ''; reproject(old.proj); moveCatchments(old.proj);
   if (!GEO || old.GEO?.name === GEO.name) GEO = old.GEO || GEO; // the package only holds the part of the geoid around its area
   if (!sameCrs(old.proj, proj) && layers.length) { remarks.push('The package uses another map projection, so it replaced the earlier terrain'); layers = []; demFiles = []; wides = []; }
   const packed = G ? split(G) : [];
@@ -248,21 +257,30 @@ function planned(b, all) { // .o: the settings that it was worked out with, amon
   return r;
 }
 const rowOf = b => rows.find(r => r.block === b);
-function pointCheck() { // points measured with GNSS show whether the terrain is in the height system it is said to be in
-  const all = points.filter(p => p.eh !== undefined).flatMap(p => { const z = heightAt(...p.at), n = geoidAt(...p.at); return z === null || n === null ? [] : [{ d: z + n - p.eh, n }]; }).sort((a, b) => a.d - b.d), m = all[all.length >> 1];
-  return all.length > 2 && Math.abs(m.n) > 12 && Math.abs(Math.abs(m.d) - Math.abs(m.n)) < 5 ? [`At ${all.length} measured points the terrain is ${Math.abs(m.d).toFixed(1)} m ${m.d > 0 ? 'higher' : 'lower'} than measured. That is the geoid height, so the DEM or the points are in the other height system`] : [];
+function onlyAssumed(names) { // of these DEMs, the ones that are read as OH although nothing tells: not their name, not another DEM that says it and lies at the same height, not measured points
+  if (!G || G.odd?.length || points.filter(p => p.eh !== undefined && heightAt(...p.at) !== null).length > 2) return [];
+  const sure = new Set(layers.map(l => l.name).filter(saysKind)); for (let more = true; more;) { more = false; for (const [a, b] of G.met || []) if (sure.has(a) !== sure.has(b)) { sure.add(a).add(b); more = true; } }
+  return layers.filter(l => names.includes(l.name) && !l.off && !sure.has(l.name));
 }
+const seenIn = new WeakMap();     // the terrain in which a catchment was looked for last
 let asked = '';                   // around what the terrain was looked for last
 async function recompute(added = '') {
   const id = ++runId, o = readOptions();
   if (typeof o === 'string') return say([o]);
   const want = demFiles.length && String(around()); // a block was drawn or moved to where the terrain has not been read yet
   if (want && want !== asked) { asked = want; if (around() && demFiles.some(d => !enough(d))) { await loadTerrain(); if (id !== runId) return; } }
+  const kept = layers.filter(l => !l.off), want2 = G && kept.length && around() && common(around(), join(kept.map(boxOf))); if (want2 && !within(want2, boxOf(G), 5 * CELL)) { await relay(); if (id !== runId) return; } // more was read earlier than is in use
+  for (const c of catchments.filter(c => c.open && !c.big && seenIn.get(c) !== G)) { // the terrain went on, so the catchment may, too
+    seenIn.set(c, G); const n = catchmentOf(c.at, c.near), put = x => { catchments = catchments.map(q => q.at === c.at ? x : q); }; if (!n || n.km2 <= c.km2 * 1.001) continue;
+    put(n); seenIn.set(n, G); if (tooMuch()) { put({ ...c, big: true }); remarks.push(`The whole catchment is larger than fits in full detail, so only ${c.km2.toFixed(0)} km² of it are covered`); }
+    remember(); return recompute(added);
+  }
   for (const b of blocks) { b.drone ??= usual.drone; b.heights ??= usual.heights; }
   const apart = blocks.length ? blocks.map(b => optionsOf(o, b).clear) : [o.clear], [least, most] = [Math.min(...apart), Math.max(...apart)];
   $('optsum').innerHTML = `${icon('gear')}${esc(`${least === most ? least : `${least}-${most}`} m safe distance · ${o.gsd} cm · ${o.side}/${o.front}% overlap`)}`;
-  const good = [], failed = new Map(), errors = [...problems, ...layers.filter(l => !l.full && !l.off && l.res < 0.9).map(l => `${l.name} was read by an earlier version, which skipped some of its values. Add the file once more, so that no treetop or edge of a cliff is missed`), ...(G?.odd || []), ...(G ? pointCheck() : [])], todo = G ? blocks.filter(b => b.t?.clear !== optionsOf(o, b).clear || b.t.of !== G) : [];
-  const next = !G && blocks.length && !waiting.length && !loading && !demFiles.length ? [wides.length ? `Add ${wides[0].name} once more to load the detail around your blocks.` : 'Now add a DEM to get flight heights.'] : []; // not a mistake, only the next step
+  const good = [], failed = new Map(), errors = [...problems, ...layers.filter(l => !l.full && !l.off && l.res < 0.9).map(l => `${l.name} was read by an earlier version, which skipped some of its values. Add the file once more, so that no treetop or edge of a cliff is missed`), ...(G?.odd || []), ...(G ? pointCheck(points) : [])], todo = G ? blocks.filter(b => b.t?.clear !== optionsOf(o, b).clear || b.t.of !== G) : [];
+  const said = catchments.length && (added || remarks.length), short = said && catchments.some(c => c.open || !within(grow(c.box, RIM), boxOf(G || { x0: 0, y1: 0, w: 0, h: 0 }), 5 * CELL)) ? unread() : [], cut = said && !short.length && catchments.some(c => c.open && !c.big);
+  const next = cut ? ['The terrain ends inside the catchment. Add a DEM that covers the rest, also a coarse one.'] : short.length ? [`The terrain does not cover the whole catchment yet. Add ${short.map(l => l.name).join(', ')} once more to load the rest.`] : !G && blocks.length && !waiting.length && !loading && !demFiles.length ? [wides.length ? `Add ${wides[0].name} once more to load the detail around your blocks.` : 'Now add a DEM to get flight heights.'] : []; // not a mistake, only the next step
   for (const b of G ? blocks : []) {
     if (todo.length > 1 && todo.includes(b)) { tell(`Working on ${b.name}, ${todo.indexOf(b) + 1} of ${todo.length}…`); await new Promise(f => setTimeout(f)); if (id !== runId) return; }
     if (earlier && b.height === undefined && b.kept === undefined) try { const r = plan(b, { ...optionsOf(o, b), ...earlier }); b.kept = r.h + r.n; first = true; } catch { /* then the suggestion of now is used */ }
@@ -634,13 +652,13 @@ function setTool(t) {
   draw();
 }
 let lastTag = '', lastTime = 0, pull = null; // pull: a number that is held and slid: {f, x, y, v, n, on, changed}
-function snapshot(tag = '') { const now = performance.now(), same = tag && tag === lastTag && (now - lastTime < 1500 || pull?.changed); lastTag = tag; lastTime = now; if (!same) past.push({ blocks, points, missions, picked, usual }); }
+function snapshot(tag = '') { const now = performance.now(), same = tag && tag === lastTag && (now - lastTime < 1500 || pull?.changed); lastTag = tag; lastTime = now; if (!same) past.push({ blocks, points, missions, catchments, picked, usual }); }
 function change(next, pick, tag, note) { snapshot(tag); remarks = note ? [note] : []; blocks = next; picked = pick; remember(); recompute(); } // every edit goes through here, so it can be undone. note: what to say afterwards
 function replace(old, list) { change(blocks.flatMap(b => b === old ? list : [b]), list[0] || null); }
 function undo() {
   const p = past.pop();
   if (!p) return;
-  ({ blocks, points, missions, picked, usual } = p); others = []; chosen = null; problems = []; remarks = []; draft = []; lastTag = '';
+  ({ blocks, points, missions, catchments, picked, usual } = p); others = []; chosen = null; problems = []; remarks = []; draft = []; lastTag = '';
   remember(); recompute();
 }
 function freeNames(base, n = 1) { const out = []; for (let i = 1; out.length < n; i++) if (!blocks.some(b => b.name === `${base}-${i}`)) out.push(`${base}-${i}`); return out; }
@@ -690,12 +708,25 @@ function blockMenu(x, y, b, at) { // at: the place that was clicked on the map, 
   select(b);
   openMenu(x, y, b.name, [
     ['Edit outline', () => setTool('edit')], ['Cut in two', () => setTool('cut')], ['Merge with…', () => setTool('merge'), { off: blocks.length < 2 }], ['Rename', () => askText(x, y, 'Name', b.name, v => replace(b, [{ ...b, name: blocks.some(q => q.name === v) ? freeNames(v)[0] : v }]))], ...groupItems(x, y, [b], name => groupBlocks([b], name)), null,
-    at ? ['Take off here', () => setTakeoff(b, at)] : ['Set takeoff point', () => setTool('takeoff')], ...(at ? [['Add a GCP here', () => { openTab('gcps'); addPoint(at); }]] : [['Show on the map', () => fit([b])]]), null,
+    at ? ['Take off here', () => setTakeoff(b, at)] : ['Set takeoff point', () => setTool('takeoff')], ...(at ? [['Add a GCP here', () => { openTab('gcps'); addPoint(at); }], ...catchmentItem(at)] : [['Show on the map', () => fit([b])]]), null,
     ['Delete', () => { const i = blocks.indexOf(b), next = blocks.filter(q => q !== b); change(next, next[Math.min(i, next.length - 1)] || null); }, { bad: true }],
   ]);
 }
 function placeMenu(x, y, at) { // where there is no block and no point
-  openMenu(x, y, '', [['Draw a block from here', () => { setTool('new'); draft = [at]; draw(); }], ['Add a GCP here', () => { openTab('gcps'); addPoint(at); }], ...(picked ? [[`Take off here for ${picked.name}`, () => setTakeoff(picked, at)]] : []), ['Copy coordinates', () => copyText(`${metres(at, 1)} (${proj.name}), ${latLon(at, 7)}`)]]);
+  openMenu(x, y, '', [['Draw a block from here', () => { setTool('new'); draft = [at]; draw(); }], ['Add a GCP here', () => { openTab('gcps'); addPoint(at); }], ...(picked ? [[`Take off here for ${picked.name}`, () => setTakeoff(picked, at)]] : []), ...catchmentItem(at), ['Copy coordinates', () => copyText(`${metres(at, 1)} (${proj.name}), ${latLon(at, 7)}`)]]);
+}
+const catchmentAt = at => catchments.find(c => contains({ polys: [c.rings], box: c.box }, at));
+function catchmentItem(at) { const c = catchmentAt(at); return c ? [['Remove the catchment', () => setCatchments(catchments.filter(q => q !== c))]] : G || wides.length ? [['Include the catchment above here', () => addCatchment(at)]] : []; }
+function setCatchments(next, note) { snapshot(); catchments = next; problems = []; remarks = note ? [note] : []; remember(); return recompute(); }
+const tooMuch = () => cellsIn(common(around(), join([...(G ? [boxOf(G)] : []), ...layers.map(l => l.whole || boxOf(l)), ...wides.map(wideBox)])) || [0, 0, 0, 0]) > MOST_CELLS; // more terrain than can be kept in full detail
+async function addCatchment(at) { // all ground that drains to this place stays on the map in full detail, also on the phone
+  tell('Looking for the catchment…'); await new Promise(f => setTimeout(f, 20));
+  const c = catchmentOf(at, Math.min(NEAR[1], Math.max(NEAR[0], scene.on ? 0 : 15 * dpr() / view.s))); if (!c) return say(['There is no terrain here, so no catchment can be found']);
+  const old = catchments, size = `${c.km2.toFixed(c.km2 < 10 ? 1 : 0)} km²`; catchments = [...old.filter(q => !contains({ polys: [c.rings], box: c.box }, q.at)), c]; // a smaller one inside it is part of it now
+  const next = catchments, much = tooMuch(); catchments = old;
+  if (much) return say([`This catchment has ${size}. Together with the blocks that is more than the ${Math.round(MOST_CELLS * CELL * CELL / 1e6)} km² that fit in full detail. Click further up the stream`]);
+  await setCatchments(next, c.open ? `Catchment found in part: ${size} so far.` : `Catchment of ${size} included. The field package will cover all of it.`);
+  const now = catchments.find(q => q.at === at); if (now && !scene.on) fitBox(grow(now.box, RIM));
 }
 function takeoffMenu(x, y, s) {
   const b = s.list.includes(picked) ? picked : s.list[0];
@@ -817,11 +848,12 @@ function drawNumbers(u) { // the photo detail in figures, at even distances. The
     if (q && q.n >= 3 && blocks.some(b => contains(b, [x, y])) && !taken.some(t => t[0] < X + 14 * u && t[2] > X - 14 * u && t[1] < Y + 8 * u && t[3] > Y - 10 * u)) label(q.cm.toFixed(1), X, Y + 4 * u, 12.5);
   }
 }
+const BASIN = '#00838f'; // the outline of a catchment
 function showKey() { // what the lines and colours on the map mean, as far as they are on it
   const r = rowOf(picked), c = checks.find(c => c.m.name === shown), on = !scene.on && overlay, item = ([kind, text, colour]) => `<li class="${kind}"${colour ? ` style="--c:${colour}"` : ''}>${text}</li>`;
   for (const [id, kind] of [['cover', 'cover'], ['fine', 'fine']]) { $(id).disabled = !rows.length; $(id).setAttribute('aria-pressed', on === kind); }
-  $('key').hidden = scene.on || !blocks.length; if ($('key').hidden) return;
-  $('key').innerHTML = [['edge', 'Flight outline'], ...(!r || c ? [] : r.block.takeoff && r.trip.flights > 1 && r.trip.each.length ? LINES.map((col, k) => ['line', `Battery ${r.trip.each.map((x, i) => i + 1).filter(n => (n - 1) % 2 === k).join(', ')}`, col]) : [['line', 'Flight lines']]), ...(c ? [['mission', 'Lines of the mission file']] : []), ...(r?.block.takeoff && !c ? [['out', r.trip.each.length > 1 ? 'Out, to the lines' : 'Out, to the first line'], ['back', 'Back, to takeoff']] : []), ...(rows.some(r => r.near) ? [['near', `Closer than ${[...new Set(rows.filter(r => r.near).map(r => r.o.clear))].sort((a, b) => a - b).join(' or ')} m`]] : []),
+  $('key').hidden = scene.on || !blocks.length && !catchments.length; if ($('key').hidden) return;
+  $('key').innerHTML = [['edge', 'Flight outline'], ...(catchments.length ? [['line', 'Catchment', BASIN]] : []), ...(!r || c ? [] : r.block.takeoff && r.trip.flights > 1 && r.trip.each.length ? LINES.map((col, k) => ['line', `Battery ${r.trip.each.map((x, i) => i + 1).filter(n => (n - 1) % 2 === k).join(', ')}`, col]) : [['line', 'Flight lines']]), ...(c ? [['mission', 'Lines of the mission file']] : []), ...(r?.block.takeoff && !c ? [['out', r.trip.each.length > 1 ? 'Out, to the lines' : 'Out, to the first line'], ['back', 'Back, to takeoff']] : []), ...(rows.some(r => r.near) ? [['near', `Closer than ${[...new Set(rows.filter(r => r.near).map(r => r.o.clear))].sort((a, b) => a - b).join(' or ')} m`]] : []),
     ...(on === 'cover' ? [['title', 'Photos per place'], ['', `${ENOUGH} or more`, COVER[1]], ['', '3 or 4', COVER[0]]] : on === 'fine' && sheet?.kind === 'fine' && sheet.seen.size ? [['title', 'Photo detail (cm)'], ...[...sheet.seen].sort().map(k => ['', sheet.steps.text(k), FINE[k]])] : [])].map(item).join('');
 }
 function drawMission(c, u) {
@@ -836,6 +868,7 @@ page.paint = u => {
   if (overlay && rows.length) drawOverlay(u);
   for (const r of rows) if (r.near && (!page.hides(r.block) || r.block === picked)) ctx.drawImage(r.red ||= redLayer(r), sx(r.t.X), sy(r.t.Y), r.t.w * G.cell * view.s, r.t.h * G.cell * view.s);
   const all = selection(); if (others.length) for (const b of all) { ctx.beginPath(); for (const ring of b.polys.flat()) ring.forEach((p, i) => i ? ctx.lineTo(...scr(p)) : ctx.moveTo(...scr(p))); ctx.fillStyle = 'rgba(20,110,200,.24)'; ctx.fill('evenodd'); }
+  for (const c of catchments) for (const ring of c.rings) { ctx.beginPath(); ring.forEach((p, i) => i ? ctx.lineTo(...scr(p)) : ctx.moveTo(...scr(p))); ctx.lineJoin = 'round'; ctx.lineWidth = 5 * u; ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.stroke(); ctx.lineWidth = 2.5 * u; ctx.strokeStyle = BASIN; ctx.stroke(); }
   drawBlocks(all);
   const r = rows.find(r => r.block === picked), c = checks.find(c => c.m.name === shown);
   if (r?.near && (picked.box[2] - picked.box[0]) * view.s > 90 * u) { spot(r.t.at, 8, null, '#fff', 5); spot(r.t.at, 8, null, '#c0151b'); label('Worst spot', sx(r.t.at[0]), sy(r.t.at[1]) - 14 * u); }
@@ -985,7 +1018,7 @@ $('zin').addEventListener('click', () => zoom(1.6)); $('zout').addEventListener(
 $('pack').addEventListener('click', async () => {
   tell('Making the field package…');
   const all = [...blocks.map(b => b.box), ...[...points.map(p => p.at), ...takeoffs().map(s => s.at)].map(p => [...p, ...p])], day = new Date().toLocaleDateString('en-CA').replace(/-/g, '');
-  const out = await makePack({ title: day, titles, box: grow(join(all), 1000), clear: opts.clear, options: form(), points: points.map(({ name, at, eh, group }) => ({ name, at, eh, group })), blocks: blocks.map(b => { const r = rows.find(r => r.block === b); return { name: b.name, polys: b.polys, own: b.height, set: settingsOf(b), takeoff: b.takeoff, ...(r ? { h: r.h, target: r.target, above: r.above, gsd: r.gsd, drone: r.drone, side: r.side, heights: r.o.heights, ok: !r.unseen.length && !r.route.outside && (r.checking ? !r.notes.length : r.ok) } : {}) }; }) });
+  const out = await makePack({ title: day, titles, box: join([...(all.length ? [grow(join(all), 1000)] : []), ...catchments.map(c => grow(c.box, RIM))]), clear: opts.clear, options: form(), points: points.map(({ name, at, eh, group }) => ({ name, at, eh, group })), blocks: blocks.map(b => { const r = rows.find(r => r.block === b); return { name: b.name, polys: b.polys, own: b.height, set: settingsOf(b), takeoff: b.takeoff, ...(r ? { h: r.h, target: r.target, above: r.above, gsd: r.gsd, drone: r.drone, side: r.side, heights: r.o.heights, ok: !r.unseen.length && !r.route.outside && (r.checking ? !r.notes.length : r.ok) } : {}) }; }) });
   save(`field_${day}.fieldpack`, out);
   news(`Saved field_${day}.fieldpack (${(out.size / 1e6).toFixed(0)} MB). Send it to the phone.`);
 });

@@ -120,29 +120,35 @@ const extent = () => { const list = [G && [G.x0, G.y1 - G.h * G.cell, G.x0 + G.w
 const inMap = ([x, y]) => { const e = extent(); return !!e && x > e[0] - 500 && x < e[2] + 500 && y > e[1] - 500 && y < e[3] + 500; };
 
 const shade = document.createElement('canvas'), pen = shade.getContext('2d');
-let shadeOf = '';
+let shadeOf = '', shadeAt = null; // what the picture of the terrain was made from, and the part of the map it covers: {x, y: its middle, s: its scale, wide, high: in canvas pixels}
 function hillshade(blank) { // blank: the colour where there is no terrain; 0 lets the layer below show
   if (!G && !wides.length) { ctx.fillStyle = '#dfe2e4'; return ctx.fillRect(0, 0, canvas.width, canvas.height); }
-  const D = Math.hypot(canvas.width, canvas.height), wide = view.r ? D : canvas.width, high = view.r ? D : canvas.height, put = q => turned2d(() => ctx.drawImage(shade, (canvas.width - wide) / 2, (canvas.height - high) / 2, W * q, H * q)); // turned: a square that reaches into every corner, so spinning alone needs no new picture
-  const q = dpr() > 1 ? view.r && fingers.size > 1 ? 4 : 2 : 1, W = Math.ceil(wide / q), H = Math.ceil(high / q), key = [view.x, view.y, view.s, W, H, G?.w, G?.x0, blank, ...wides.map(g => g.name)].join(); // half resolution on phones keeps dragging smooth
-  if (key === shadeOf) return put(q); // nothing moved: save the battery
-  shadeOf = key; shade.width = W; shade.height = H;
-  const at = [W, H, view.x - wide / 2 / view.s, view.y + high / 2 / view.s, q / view.s], list = [...(G ? [G] : []), ...wides], img = relief(...at, list.length > 1 ? 0 : blank, list[0]);
-  for (const [i, g] of list.entries()) if (i) { const top = new Uint32Array(img.data.buffer), under = new Uint32Array(relief(...at, i < list.length - 1 ? 0 : blank, g).data.buffer); for (let k = 0; k < top.length; k++) if (!top[k]) top[k] = under[k]; } // the overview shows where the terrain ends
-  pen.putImageData(img, 0, 0);
-  put(q);
+  const D = Math.hypot(canvas.width, canvas.height), wide = view.r ? D : canvas.width, high = view.r ? D : canvas.height; // turned: a square that reaches into every corner, so spinning alone needs no new picture
+  const q = dpr() > 1 ? view.r && fingers.size > 1 ? 4 : 2 : 1, key = [view.s, q, G?.w, G?.x0, blank, ...wides.map(g => g.name)].join(), old = shadeAt; // half resolution on phones keeps dragging smooth
+  const inside = old && Math.abs(view.x - old.x) * view.s <= (old.wide - wide) / 2 + 0.01 && Math.abs(view.y - old.y) * view.s <= (old.high - high) / 2 + 0.01;
+  if (key !== shadeOf || !inside) { // or else what is needed is there already: save the battery
+    const rim = old?.s === view.s ? 2 * Math.round(Math.min(wide, high) * 0.15) : 0, W = Math.ceil((wide + 2 * rim) / q), H = Math.ceil((high + 2 * rim) / q); // while the map is only moved, a little more than is seen, so that the next steps need nothing new
+    shadeOf = key; shadeAt = { x: view.x, y: view.y, s: view.s, wide: wide + 2 * rim, high: high + 2 * rim }; shade.width = W; shade.height = H;
+    const at = [W, H, view.x - (wide / 2 + rim) / view.s, view.y + (high / 2 + rim) / view.s, q / view.s], list = [...(G ? [G] : []), ...wides], img = relief(...at, list.length > 1 ? 0 : blank, list[0]);
+    for (const [i, g] of list.entries()) if (i) { const top = new Uint32Array(img.data.buffer), under = new Uint32Array(relief(...at, i < list.length - 1 ? 0 : blank, g).data.buffer); for (let k = 0; k < top.length; k++) if (!top[k]) top[k] = under[k]; } // the overview shows where the terrain ends
+    pen.putImageData(img, 0, 0);
+  }
+  const { x, y, wide: w, high: h } = shadeAt; turned2d(() => ctx.drawImage(shade, sx(x) - w / 2, sy(y) - h / 2, shade.width * q, shade.height * q));
 }
 const ground = () => G;
 function relief(W, H, left, top, m, blank = 0xffe4e2df, G = ground()) { // the terrain with light from the north-west, as a picture of W x H pixels of m metres
-  const img = new ImageData(W, H), px = new Uint32Array(img.data.buffer), { z, src, w, h, cell } = G, add = G.dems.map(d => Math.round(d.add / G.step)), rough = G.dems.map(d => d.res >= 10);
-  for (let j = 0; j < H; j++) {
+  const img = new ImageData(W, H), px = new Uint32Array(img.data.buffer), { z, src, w, h, cell } = G, add = G.dems.map(d => Math.round(d.add / G.step)), rough = G.dems.map(d => d.res >= 10 && !G.sparse);
+  const near = Math.max(1, Math.round(m / cell)), far = Math.max(10, near), cols = Int32Array.from({ length: W }, (_, i) => Math.floor((left + i * m - G.x0) / cell)); // near, far: cells to each side from which the slope is taken; wider on coarse terrain
+  for (let j = 0, p = 0; j < H; j++) {
     const r = Math.floor((G.y1 - top + j * m) / cell);
-    for (let i = 0; i < W; i++) {
-      const c = Math.floor((left + i * m - G.x0) / cell), k = r * w + c, coarse = rough[src[k]], d = Math.max(coarse && !G.sparse ? 10 : 1, Math.round(m / cell)); // slope over a wider distance on coarse terrain
-      if (c < d || r < d || c >= w - d || r >= h - d || !z[k]) { px[j * W + i] = blank; continue; }
-      const f = G.step / (2 * d * cell), at = q => z[q] ? z[q] - add[src[q]] : z[k] - add[src[k]], dx = (at(k + d) - at(k - d)) * f, dy = (at(k - d * w) - at(k + d * w)) * f;
+    for (let i = 0; i < W; i++, p++) {
+      const c = cols[i], k = r * w + c;
+      if (c < near || r < near || c >= w - near || r >= h - near || !z[k]) { px[p] = blank; continue; }
+      const s = src[k], coarse = rough[s], d = coarse ? far : near, own = z[k] - add[s];
+      if (coarse && (c < d || r < d || c >= w - d || r >= h - d)) { px[p] = blank; continue; }
+      const E = k + d, O = k - d, N = k - d * w, S = k + d * w, f = G.step / (2 * d * cell), dx = ((z[E] ? z[E] - add[src[E]] : own) - (z[O] ? z[O] - add[src[O]] : own)) * f, dy = ((z[N] ? z[N] - add[src[N]] : own) - (z[S] ? z[S] - add[src[S]] : own)) * f;
       const light = Math.max(0, (0.5 * dx - 0.5 * dy + 0.7071) / Math.sqrt(1 + dx * dx + dy * dy)), v = G.sparse ? 95 + 150 * light : coarse ? 172 + 72 * light : 40 + 205 * light; // light from the north-west at 45 degrees
-      px[j * W + i] = 0xff000000 | v << 16 | v << 8 | v;
+      px[p] = 0xff000000 | v << 16 | v << 8 | v;
     }
   }
   return img;

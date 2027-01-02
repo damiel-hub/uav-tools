@@ -31,7 +31,7 @@ header nav{flex:1}nav button{flex:1;height:54px;padding:3px 0;flex-direction:col
 #chip .sel{display:flex;align-items:center;margin:-5px -11px 0 0}#mapbox #chip button{border:0;background:none;min-height:44px;padding:0}#chip [data-open]{display:flex;gap:6px;font-size:17px;font-weight:700;white-space:nowrap}#chip [data-open] span:first-child{overflow:hidden;text-overflow:ellipsis}#chip [data-open] span+span{flex:none}#mapbox #chip [data-drop]{flex:none;width:44px;min-width:44px}
 #cardhead{flex:1;display:flex;align-items:center;gap:6px;min-height:54px;padding-left:12px}#cardhead h2{flex:1;font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cardhead button{flex:none;width:46px;min-width:46px;padding:0;border:0;background:none}#cardhead span{white-space:nowrap;font-weight:600}
 body.paged #scroll>section:not(#p-place){display:none}
-#gl{position:absolute;inset:0;width:100%;height:100%}#gl+#map{position:relative}#solid{font-size:16px}body.solid #scale,body.solid #laybtn{display:none}@media(orientation:portrait){#gl{height:calc(100% - 14px)}}
+#gl{position:absolute;inset:0;width:100%;height:100%}#mine{position:absolute;left:-68px;top:-68px;width:136px;height:136px;pointer-events:none;will-change:transform}#gl+#map{position:relative}#solid{font-size:16px}body.solid #scale,body.solid #laybtn{display:none}@media(orientation:portrait){#gl{height:calc(100% - 14px)}}
 #shapebar,#movebar{position:absolute;left:10px;top:calc(10px + env(safe-area-inset-top));max-width:calc(100% - 76px);display:grid;gap:8px;padding:10px 12px;border-radius:11px;background:#fffffff2;border:1px solid #b9bec3}#shapebar strong{font-size:17px}#shapebar span{font-size:14.5px;line-height:1.35}#shapebar .ib{color:var(--bad)}#mapbox #shapebar .main,#mapbox #movebar .main{background:var(--act);color:#fff}body.moving #rec,body.moving #chip{display:none}
 #menu{position:fixed;z-index:6;min-width:184px;max-width:260px;max-height:calc(100% - 16px);overflow-y:auto;display:grid;padding:6px;border-radius:12px;background:#fff;border:1px solid #b9bec3;box-shadow:0 4px 20px #0005}#menu strong{padding:6px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#menu button{justify-content:flex-start;gap:12px;min-height:48px;border:0;background:none}#menu button:active{background:var(--field)}#menu [data-do=delete]{color:var(--bad)}
 dialog{width:min(420px,calc(100% - 24px));margin:calc(12px + env(safe-area-inset-top)) auto auto;padding:16px;border:0;border-radius:14px;box-shadow:0 6px 30px #0006;color:var(--ink)}dialog[open]{display:grid;gap:14px}dialog::backdrop{background:#0006}#ftitle{outline:none}#fwhere{font-size:15px}
@@ -73,6 +73,7 @@ body.editing #tune{order:-1}body.editing #rec,body.editing #chip{display:none}#m
 <div id="mapbox">
   <canvas id="gl" hidden></canvas>
   <canvas id="map" aria-label="Map"></canvas>
+  <canvas id="mine" aria-hidden="true" hidden></canvas>
   <div id="chip" hidden></div>
   <div class="tools">
     <button id="big" class="ib" type="button" data-icon="fit" aria-label="Map on the whole screen" aria-pressed="false"></button>

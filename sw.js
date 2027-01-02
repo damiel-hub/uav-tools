@@ -1,6 +1,6 @@
 // Keeps the whole app on the device, so it opens without a network.
 // Every version has a cache of its own, and a page gets all its files from one of them: a new page with old programs would be a broken app.
-const NAME = 'uav-tools', FILES = ['index.html', 'field.html', 'style.css', 'egm96.js', 'core.js', 'mission.js', 'geotiff.js', 'data.js', 'shape.js', 'map.js', 'menu.js', 'view3d.js', 'planner.js', 'gcps.js', 'pdf.js', 'pages.js', 'areas.js', 'field.js', 'manifest.json', 'icon.png'];
+const NAME = 'uav-tools', FILES = ['index.html', 'field.html', 'style.css', 'egm96.js', 'core.js', 'mission.js', 'geotiff.js', 'data.js', 'shape.js', 'catchment.js', 'map.js', 'menu.js', 'view3d.js', 'planner.js', 'gcps.js', 'pdf.js', 'pages.js', 'areas.js', 'field.js', 'manifest.json', 'icon.png'];
 const ONE = location.hostname.endsWith('.github.io'); // GitHub writes all files of one version within a few seconds. For ten minutes after a change it may still hand out old ones, so each file is asked for under an address that is new to it
 
 const get = async f => { const r = await fetch(`${f}?v=${Date.now()}`, { cache: 'no-store' }); if (!r.ok) throw new Error(f); return r; };

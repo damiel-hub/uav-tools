@@ -70,27 +70,28 @@ async function squeeze(bytes) { return new Uint8Array(await new Response(new Blo
 async function inflate(bytes, format = 'deflate') { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format))).arrayBuffer()); }
 function fromBase64(b64) { const bin = atob(b64), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); return bytes; }
 
-const paeth = (left, up, diag) => { const p = left + up - diag, dl = Math.abs(p - left), du = Math.abs(p - up), dd = Math.abs(p - diag); return dl <= du && dl <= dd ? left : du <= dd ? up : diag; };
+const paeth = (left, up, diag) => { const a = Math.abs(up - diag), b = Math.abs(left - diag), c = Math.abs(left + up - 2 * diag); return a <= b && a <= c ? left : b <= c ? up : diag; }; // the neighbour that is nearest to left + up - diag
 function foldGrid(z, w, h) { // keep only the difference from the neighbours (PNG's Paeth rule), which compresses far better
   const n = w * h, out = new Uint8Array(2 * n);
   for (let r = 0, k = 0; r < h; r++) for (let c = 0; c < w; c++, k++) {
-    const d = z[k] - paeth(c ? z[k - 1] : 0, r ? z[k - w] : 0, c && r ? z[k - w - 1] : 0), e = (d << 1 ^ d >> 31) & 0xffff;
+    const d = z[k] - paeth(c ? z[k - 1] : 0, r ? z[k - w] : 0, c && r ? z[k - w - 1] : 0) << 16 >> 16, e = (d << 1 ^ d >> 31) & 0xffff; // << 16 >> 16: counted round the 65536 values that fit, or a step of more than 3276 m, as from a hole to a high mountain, would be lost
     out[k] = e & 255; out[n + k] = e >> 8;
   }
   return out;
 }
-function unfoldGrid(raw, w, h) {
+function unfoldGrid(raw, w, h) { // the way back. A package has tens of millions of cells, so the neighbours are handed on from one to the next
   const n = w * h, z = new Uint16Array(n);
-  for (let r = 0, k = 0; r < h; r++) for (let c = 0; c < w; c++, k++) {
-    const e = raw[k] | raw[n + k] << 8;
-    z[k] = (e >>> 1 ^ -(e & 1)) + paeth(c ? z[k - 1] : 0, r ? z[k - w] : 0, c && r ? z[k - w - 1] : 0);
+  for (let r = 0, k = 0; r < h; r++) for (let c = 0, left = 0, diag = 0; c < w; c++, k++) {
+    const e = raw[k] | raw[n + k] << 8, up = r ? z[k - w] : 0, a = Math.abs(up - diag), b = Math.abs(left - diag), d = Math.abs(left + up - 2 * diag);
+    z[k] = left = (e >>> 1 ^ -(e & 1)) + (a <= b && a <= d ? left : b <= d ? up : diag) & 0xffff; diag = up;
   }
   return z;
 }
 
 async function loadEgm(b64) { // 15-minute EGM96 from NGA, in centimetres + 20000
-  const w = 1441, h = 721;
-  EGM = { x0: -180.125, y1: 90.125, w, h, dx: 0.25, dy: 0.25, crs: null, z: Float32Array.from(unfoldGrid(await inflate(fromBase64(b64)), w, h), v => (v - 20000) / 100), name: 'EGM96' };
+  const w = 1441, h = 721, v = unfoldGrid(await inflate(fromBase64(b64)), w, h), z = new Float32Array(w * h);
+  for (let k = 0; k < z.length; k++) z[k] = (v[k] - 20000) / 100;
+  EGM = { x0: -180.125, y1: 90.125, w, h, dx: 0.25, dy: 0.25, crs: null, z, name: 'EGM96' };
 }
 
 // ---------- heights ----------
@@ -115,6 +116,11 @@ function gridAt(g, x, y) { // between the four nearest values; null at the edge 
 const inGrid = (g, x, y) => !g ? null : g.crs && sameCrs(g.crs, proj) ? gridAt(g, x, y) : (([lon, lat]) => g.crs ? gridAt(g, ...g.crs.fromLonLat(lon, lat)) : gridAt(g, lon, lat))(proj.toLonLat(x, y));
 const geoidAt = (x, y) => inGrid(GEO, x, y) ?? inGrid(EGM, x, y);
 const aslAt = (x, y, oh) => oh + (geoidAt(x, y) ?? 0) - (inGrid(EGM, x, y) ?? 0); // what DJI calls ASL uses EGM96
+
+function pointCheck(points) { // points measured with GNSS show whether the terrain is in the height system it is said to be in
+  const all = points.filter(p => p.eh !== undefined).flatMap(p => { const z = heightAt(...p.at), n = geoidAt(...p.at); return z === null || n === null ? [] : [{ d: z + n - p.eh, n }]; }).sort((a, b) => a.d - b.d), m = all[all.length >> 1];
+  return all.length > 2 && Math.abs(m.n) > 12 && Math.abs(Math.abs(m.d) - Math.abs(m.n)) < 5 ? [`At ${all.length} measured points the terrain is ${Math.abs(m.d).toFixed(1)} m ${m.d > 0 ? 'higher' : 'lower'} than measured. That is the geoid height, so the DEM or the points are in the other height system`] : [];
+}
 
 // ---------- coordinates ----------
 
@@ -394,18 +400,15 @@ function hull(points) { // convex hull, closed
 
 // ---------- flight heights ----------
 
+const crossings = (rings, y) => { const xs = []; for (const ring of rings) for (let i = 1; i < ring.length; i++) { const [xa, ya] = ring[i - 1], [xb, yb] = ring[i]; if (ya <= y !== yb <= y) xs.push(xa + (y - ya) * (xb - xa) / (yb - ya)); } return xs.sort((a, b) => a - b); }; // where a line from west to east goes in and out of an area
 function coverage(polys, X, Y, w, h) { // how many 1 m squares of each cell lie inside
-  const C = G.cell, hit = new Uint8Array(w * h), row = new Uint8Array(w * C);
+  const C = G.cell, hit = new Uint8Array(w * h);
   for (let r = 0; r < h * C; r++) {
-    const y = Y - r - 0.5, first = Math.floor(r / C) * w;
-    row.fill(0);
-    for (const rings of polys) {
-      const xs = [];
-      for (const ring of rings) for (let i = 1; i < ring.length; i++) { const [xa, ya] = ring[i - 1], [xb, yb] = ring[i]; if (ya <= y !== yb <= y) xs.push(xa + (y - ya) * (xb - xa) / (yb - ya)); }
-      xs.sort((a, b) => a - b);
-      for (let i = 0; i + 1 < xs.length; i += 2) row.fill(1, Math.ceil(xs[i] - X - 0.5), Math.ceil(xs[i + 1] - X - 0.5));
-    }
-    for (let c = 0; c < w * C; c++) hit[first + Math.floor(c / C)] += row[c];
+    const first = Math.floor(r / C) * w, parts = [];
+    for (const rings of polys) { const xs = crossings(rings, Y - r - 0.5); for (let i = 0; i + 1 < xs.length; i += 2) parts.push([Math.ceil(xs[i] - X - 0.5), Math.ceil(xs[i + 1] - X - 0.5)]); }
+    if (polys.length > 1) parts.sort((a, b) => a[0] - b[0]);
+    let c = 0; // squares up to here are counted: where areas overlap, they count once
+    for (const [from, to] of parts) for (c = Math.max(c, from); c < Math.min(to, w * C);) { const cell = Math.floor(c / C), next = Math.min(to, w * C, (cell + 1) * C); hit[first + cell] += next - c; c = next; }
   }
   return hit;
 }
@@ -415,34 +418,69 @@ function cellsAround([xa, ya, xb, yb], edge) { // the part of the terrain grid a
   return { c0, r0, w: c1 - c0, h: r1 - r0, X: G.x0 + c0 * C, Y: G.y1 - r0 * C };
 }
 
+function keepClear(ground, hit, w, h, clear, enough = -Infinity) { // for each cell of the block the lowest height that keeps `clear` metres from all ground around it: the highest of ground + √(clear² − distance²). enough: heights up to here need not be exact
+  // Cells are taken in squares of 4 x 4. Of each square around, its highest ground tells whether it can matter at all: nearly all of them cannot and are passed over, and the most promising one is looked at first. The result is the same, to the last bit, as from looking at every cell
+  const C = G.cell, K = Math.floor(clear / C), W = w + 3 >> 2, H = h + 3 >> 2, need = new Float32Array(w * h).fill(-Infinity), top = new Float64Array(W * H).fill(-Infinity), most = ((2 * K + 3 >> 2) + 3) ** 2, rows = new Int32Array(most), cols = new Int32Array(most), reach = new Float64Array(most);
+  const up = new Float64Array(2 * (K + 8) ** 2 + 1); for (let d = 0; d < up.length; d++) { const rest = clear * clear - d * C * C; up[d] = rest < 0 ? -Infinity : Math.sqrt(rest); } // how far above ground `d` away (in cells, squared) the drone has to stay
+  for (let r = 0, k = 0; r < h; r++) for (let c = 0, t = (r >> 2) * W; c < w; c++, k++) { const t4 = t + (c >> 2), v = ground[k]; if (v > top[t4]) top[t4] = v; }
+  for (let R = 0; R < h; R += 4) for (let Q = 0; Q < w; Q += 4) {
+    const re = Math.min(h, R + 4), ce = Math.min(w, Q + 4); let low = Infinity, n = 0;
+    for (let r = R; r < re; r++) for (let c = Q, k = r * w + c; c < ce; c++, k++) if (hit[k] && ground[k] < low) low = ground[k];
+    if (low === Infinity) continue;
+    low = Math.max(low + clear, enough); // right above the ground: that much is needed at least
+    for (let a = Math.max(0, R - K >> 2), A = Math.min(H - 1, R + 3 + K >> 2); a <= A; a++) for (let b = Math.max(0, Q - K >> 2), B = Math.min(W - 1, Q + 3 + K >> 2), y = Math.max(0, (a << 2) - R - 3, R - (a << 2) - 3); b <= B; b++) {
+      const x = b << 2 > Q ? (b << 2) - Q - 3 : b << 2 < Q ? Q - (b << 2) - 3 : 0, v = top[a * W + b] + up[y * y + x * x]; // no cell of that square asks for more, from any cell of this one
+      if (!(v > low)) continue;
+      let i = n++; while (i && reach[i - 1] < v) { reach[i] = reach[i - 1]; rows[i] = rows[i - 1]; cols[i] = cols[i - 1]; i--; } reach[i] = v; rows[i] = a; cols[i] = b;
+    }
+    let sr = R, sc = Q; // the ground that decided for the cell before: most likely it does so again
+    for (let r = R; r < re; r++) for (let c = Q, k = r * w + c; c < ce; c++, k++) {
+      if (!hit[k]) continue;
+      let best = ground[k] + clear; const v = ground[sr * w + sc] + up[(sr - r) * (sr - r) + (sc - c) * (sc - c)]; if (v > best) best = v;
+      for (let i = 0; i < n && reach[i] > best; i++) {
+        const a = rows[i] << 2, b = cols[i] << 2, y = r < a ? a - r : r > a + 3 ? r - a - 3 : 0, x = c < b ? b - c : c > b + 3 ? c - b - 3 : 0;
+        if (!(top[rows[i] * W + cols[i]] + up[y * y + x * x] > best)) continue;
+        for (let q = a, A = Math.min(h, a + 4), B = Math.min(w, b + 4); q < A; q++) for (let p = b, d = (q - r) * (q - r), s = q * w + b; p < B; p++, s++) { const v = ground[s] + up[d + (p - c) * (p - c)]; if (v > best) { best = v; sr = q; sc = p; } }
+      }
+      need[k] = best;
+    }
+  }
+  return need;
+}
 function terrainOf(block, clear) { // lowest, middle, average and highest ground, and for each cell the lowest height that keeps `clear` metres from all ground around it, below and beside
   if (!G) throw new Error('Add a DEM first');
   const C = G.cell, { c0, r0, w, h, X, Y } = cellsAround(block.box, Math.ceil(clear) + C), hit = coverage(block.polys, X, Y, w, h), add = G.dems.map(d => Math.round(d.add / G.step));
-  const ground = new Float32Array(w * h), need = new Float32Array(w * h).fill(-Infinity), hist = new Uint32Array(65536), share = G.dems.map(() => 0), first = new Int32Array(h).fill(w), last = new Int32Array(h).fill(-1);
-  let total = 0, missing = 0, cells = 0, sum = 0, top = -Infinity;
-  for (let r = 0, k = 0; r < h; r++) for (let c = 0; c < w; c++, k++) {
-    const g = (r0 + r) * G.w + c0 + c, q = G.z[g], n = hit[k];
-    ground[k] = q ? G.base + q * G.step : -Infinity;
+  const ground = new Float32Array(w * h), hist = new Uint32Array(65536), share = G.dems.map(() => 0);
+  let total = 0, missing = 0, cells = 0, sum = 0, top = -Infinity, holes = 0;
+  for (let r = 0, k = 0; r < h; r++) for (let c = 0, g = (r0 + r) * G.w + c0; c < w; c++, k++, g++) {
+    const q = G.z[g], n = hit[k];
+    if (q) ground[k] = G.base + q * G.step; else { ground[k] = -Infinity; holes++; }
     if (!n) continue;
-    cells++; total += n; first[r] = Math.min(first[r], c); last[r] = c;
+    cells++; total += n;
     if (!q) { missing += n; continue; }
     hist[q - add[G.src[g]]] += n; sum += (q - add[G.src[g]]) * n; share[G.src[g]] += n; top = Math.max(top, ground[k]);
   }
   if (total === missing) throw new Error('No terrain here. Add a DEM that covers it');
   const at = part => { let q = 0; for (let sum = hist[0]; sum <= (total - missing) * part; sum += hist[++q]); return G.base + q * G.step; };
-  const K = Math.floor(clear / C);
-  for (let i = -K; i <= K; i++) for (let j = -K; j <= K; j++) {
-    const rest = clear * clear - (i * i + j * j) * C * C;
-    if (rest < 0) continue;
-    const up = Math.sqrt(rest);
-    for (let r = 0; r < h; r++) for (let c = first[r], k = r * w + c, s = (r + i) * w + c + j; c <= last[r]; c++, k++, s++) { const v = ground[s] + up; if (v > need[k]) need[k] = v; }
-  }
+  const need = keepClear(ground, hit, w, h, clear);
   let worst = 0;
-  for (let k = 0; k < need.length; k++) { if (!hit[k]) need[k] = -Infinity; if (need[k] > need[worst]) worst = k; }
-  return { blind: blindShare(ground, hit, w, h, clear / C) / total,
+  for (let k = 0; k < need.length; k++) if (need[k] > need[worst]) worst = k;
+  return { blind: holes ? blindShare(ground, hit, w, h, clear / C) / total : 0,
     clear, X, Y, w, h, hit, ground, need, cells, top, bed: at(0.001) - BED_BIAS, med: at(0.5), avg: G.base + sum / (total - missing) * G.step, high: at(0.98), most: need[worst], missing: missing / total, // 0.1 % instead of the very lowest: skips noise
     at: [X + (worst % w + 0.5) * C, Y - (Math.floor(worst / w) + 0.5) * C], share: share.map((s, i) => [G.dems[i].name, s / total]).filter(s => s[1]),
   };
+}
+function tooCloseAt(block, clear, height) { // only where a block comes too close to the ground at this height, which is all that the 3D view shows of most blocks: {close, near: ha, X, Y, w, h}, the same as plan() finds. null: nowhere. Far less work than terrainOf, because most blocks fly high above everything around them
+  const C = G.cell, { c0, r0, w, h, X, Y } = cellsAround(block.box, Math.ceil(clear) + C), walls = (height - clear - 0.01 - G.base) / G.step, W = w + 1, count = new Int32Array(W * (h + 1)); // count: cells north-west of each place whose ground reaches up to less than `clear` below this height
+  for (let r = 0, k = W + 1; r < h; r++, k++) for (let c = 0, g = (r0 + r) * G.w + c0, n = 0; c < w; c++, k++, g++) { if (G.z[g] > walls) n++; count[k] = count[k - W] + n; }
+  if (!count[count.length - 1]) return null;
+  const hit = coverage(block.polys, X, Y, w, h), at = new Uint8Array(w * h), K = Math.ceil(clear / C); let cells = 0, bad = 0, any = false;
+  for (let r = 0, k = 0; r < h; r++) for (let c = 0, a = Math.max(0, r - K) * W, b = Math.min(h, r + K + 1) * W; c < w; c++, k++) if (hit[k]) { const p = Math.max(0, c - K), q = Math.min(w, c + K + 1); cells++; if (count[b + q] - count[b + p] - count[a + q] + count[a + p]) { at[k] = 1; any = true; } } // such ground is near: only these cells need a close look
+  if (!any) return null;
+  const ground = new Float32Array(w * h), close = new Uint8Array(w * h);
+  for (let r = 0, k = 0; r < h; r++) for (let c = 0, g = (r0 + r) * G.w + c0; c < w; c++, k++, g++) ground[k] = G.z[g] ? G.base + G.z[g] * G.step : -Infinity;
+  const need = keepClear(ground, at, w, h, clear, height - 0.01); for (let k = 0; k < need.length; k++) if (need[k] > height) { close[k] = 1; bad++; }
+  return bad ? { close, near: bad / cells * block.ha, X, Y, w, h } : null;
 }
 
 function blindShare(ground, hit, w, h, reach) { // how much of the block has ground without data nearby: a canyon wall there would go unseen. Holes under 10 m across do not count
@@ -465,7 +503,7 @@ function plan(block, o) { // o: {drone, side, gsd, clear}. clear: distance to ke
   const lo = Math.ceil(t.most - 1e-6), hi = Math.floor(t.bed + Math.min(gsdAgl, o.lid ?? gsdAgl) + 1e-6), ok = lo <= hi, best = ok ? Math.max(lo, hi - MARGIN) : hi - MARGIN; // o.lid: a limit above the ground, only to work out what the first versions suggested
   const own = Number.isFinite(block.height), kept = own ? NaN : block.kept - n, news = !own && Math.abs((block.told ?? block.kept) - n - best) >= 0.95, h = own ? +(block.height - n).toFixed(2) : Number.isFinite(kept) && (news || block.told !== undefined || kept >= lo && kept <= hi) ? +kept.toFixed(2) : best, held = news && Math.abs(h - best) >= 0.95, checking = own || Math.abs(h - best) >= 0.95; // held: new terrain or a new version suggests something else, but a height only changes when the user wants it
   if (h <= t.med) throw new Error(`A flight height of ${E(h)} m is below most of the ground (middle ${E(t.med)} m)`);
-  const close = t.need.map(v => v > h ? 1 : 0);
+  const close = new Uint8Array(t.need.length); for (let k = 0; k < close.length; k++) if (t.need[k] > h) close[k] = 1;
   let { med, high } = t;
   if (close.includes(1)) { const left = t.ground.filter((_, k) => t.hit[k] && !close[k]).sort(); if (left.length) { med = left[left.length >> 1]; high = left[Math.floor(left.length * 0.98)]; } else high = med; } // the part that is too close has to be cut off, so it does not count
   // Target surface: the middle of the ground, or higher when the lines would be too far apart over the highest ground. The height above it is a whole number, because that is what gets typed
@@ -489,11 +527,16 @@ function plan(block, o) { // o: {drone, side, gsd, clear}. clear: distance to ke
 }
 
 function highestBetween(rings, at) { // the highest ground under any straight line from inside the rings to `at`: the way in and the way home
-  const ring = hull([...rings.flat(), at]), xs = ring.map(p => p[0]), ys = ring.map(p => p[1]), { c0, r0, w, h, X, Y } = cellsAround([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], G.cell), hit = coverage([[ring]], X, Y, w, h);
+  const ring = hull([...rings.flat(), at]), xs = ring.map(p => p[0]), ys = ring.map(p => p[1]), C = G.cell, { c0, r0, w, h, X, Y } = cellsAround([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], C);
   let z = 0, k = -1, holes = 0, all = 0;
-  for (let i = 0; i < hit.length; i++) if (hit[i]) { const q = G.z[(r0 + Math.floor(i / w)) * G.w + c0 + i % w]; all++; if (!q) holes++; else if (q > z) { z = q; k = i; } }
+  for (let r = 0; r < h; r++) { // a cell counts when one of its 1 m squares lies inside, as in coverage()
+    const parts = [], g = (r0 + r) * G.w + c0;
+    for (let q = 0; q < C; q++) { const [from, to] = crossings([ring], Y - (r * C + q) - 0.5), a = Math.ceil(from - X - 0.5), b = Math.ceil(to - X - 0.5); if (b > a) parts.push([Math.floor(a / C), Math.floor((b - 1) / C)]); }
+    parts.sort((a, b) => a[0] - b[0]);
+    let c = 0; for (const [from, to] of parts) for (c = Math.max(c, from); c <= to; c++) { const q = G.z[g + c]; all++; if (!q) holes++; else if (q > z) { z = q; k = r * w + c; } }
+  }
   if (k < 0) throw new Error('No terrain between here and the block');
-  return { z: G.base + z * G.step, at: [X + (k % w + 0.5) * G.cell, Y - (Math.floor(k / w) + 0.5) * G.cell], missing: holes / all };
+  return { z: G.base + z * G.step, at: [X + (k % w + 0.5) * C, Y - (Math.floor(k / w) + 0.5) * C], missing: holes / all };
 }
 function controller(h, target, ground, way, clear, rth) { // what to type on the controller. way: highest ground on the way home; clear: how far above it; rth: height of the way home when it was set by hand. All heights on the same reference, ellipsoidal or orthometric
   const alt = Math.round(h - ground), need = Math.max(Math.ceil(way + clear - ground), Math.ceil(clear)); // need: the least that keeps the distance on the way, and above the takeoff point itself when nothing on the way is higher

@@ -18,7 +18,7 @@ const scene = (() => {
 
   const HEAD = '#version 300 es\nprecision highp float; precision highp int; precision highp usampler2D;\n';
   const CODE = {
-    ground: [`uniform mat4 M; uniform vec3 at0; uniform usampler2D Z; uniform ivec2 first; uniform vec4 size; uniform float base; // size: cell in m, cells per side, drop at the rim, m per unit
+    ground: [`uniform mat4 M; uniform vec3 at0; uniform usampler2D Z; uniform ivec2 first; uniform vec4 size; uniform float base; uniform uint marks; // size: cell in m, cells per side, drop at the rim, m per unit. marks: whether the lowest bit marks coarse terrain
       layout(location=0) in vec2 p; out vec3 at; out vec2 slope; out vec3 kind; // kind: has data, is coarse, distance
       uint raw(ivec2 c) { ivec2 s = textureSize(Z, 0); return c.x < 0 || c.y < 0 || c.x >= s.x || c.y >= s.y ? 0u : texelFetch(Z, c, 0).r; }
       float up(ivec2 c, uint mine) { uint q = raw(c); return float((q == 0u ? mine : q) >> 1); }
@@ -27,7 +27,7 @@ const scene = (() => {
         slope = vec2(up(c + ivec2(1, 0), q) - up(c - ivec2(1, 0), q), up(c - ivec2(0, 1), q) - up(c + ivec2(0, 1), q)) * size.w / (2. * size.x);
         at = vec3((vec2(c) + .5) * vec2(size.x, -size.x), base + float(q >> 1) * size.w);
         gl_Position = M * vec4(at - at0 - vec3(0., 0., g == p ? 0. : size.z), 1.);
-        kind = vec3(q == 0u ? 0. : 1., float(q & 1u), gl_Position.w);
+        kind = vec3(q == 0u ? 0. : 1., float(q & marks), gl_Position.w);
       }`, `in vec3 at; in vec2 slope; in vec3 kind; uniform vec4 hole, B0, B1, B2; uniform vec3 sky; uniform float haze, photo; uniform sampler2D T0, T1, T2; out vec4 color;
       vec4 over(vec4 a, vec4 b) { return a + b * (1. - a.a); }
       vec4 sheet(sampler2D t, vec4 b) { vec2 u = vec2(at.x - b.x, b.y - at.y) * b.zw; vec4 c = texture(t, u); return b.z == 0. || u.x < 0. || u.y < 0. || u.x > 1. || u.y > 1. ? vec4(0.) : c; }
@@ -54,13 +54,13 @@ const scene = (() => {
         e.xy += (vec2(-d.y, d.x) * (gl_VertexID < 2 ? -1. : 1.) + d * (from ? -.5 : .5)) * wide / px * e.w; gl_Position = e;
       }`, 'in vec4 k; out vec4 color; void main() { color = k; }'],
   };
-  function program([vs, fs]) {
-    const p = gl.createProgram(), u = {};
-    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(type); gl.shaderSource(s, HEAD + src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); gl.attachShader(p, s); }
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-    for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const { name } = gl.getActiveUniform(p, i); u[name] = gl.getUniformLocation(p, name); }
-    return { p, u };
+  function programs() { // all of them are handed over first and asked for afterwards, so the graphics card can make them side by side
+    const made = Object.entries(CODE).map(([k, code]) => { const p = gl.createProgram(), parts = code.map((src, i) => { const s = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER); gl.shaderSource(s, HEAD + src); gl.compileShader(s); gl.attachShader(p, s); return s; }); gl.linkProgram(p); return [k, p, parts]; });
+    return Object.fromEntries(made.map(([k, p, parts]) => {
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(parts.map(s => gl.getShaderInfoLog(s)).join(' ') + gl.getProgramInfoLog(p));
+      const u = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const { name } = gl.getActiveUniform(p, i); u[name] = gl.getUniformLocation(p, name); }
+      return [k, { p, u }];
+    }));
   }
   function layout(sizes, each) { // a buffer of floats, and which of them belong together
     const vao = gl.createVertexArray(), data = gl.createBuffer(), all = sizes.reduce((a, b) => a + b) * 4;
@@ -91,7 +91,7 @@ const scene = (() => {
     if (!gl) throw new Error('This browser cannot show 3D. Use a current Chrome, Edge or Safari, with hardware acceleration switched on in its settings');
     if (gl.isContextLost()) throw new Error('The graphics card is not ready. Try again in a moment, or reload the page');
     most = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-    prog = Object.fromEntries(Object.entries(CODE).map(([k, v]) => [k, program(v)]));
+    prog = programs();
     makeMesh(384); coarse = false; tries = 0;
     buf = { wall: layout([3, 4], 0), line: layout([3, 3, 4, 1], 1), over: layout([3, 3, 4, 1], 1), none: gl.createVertexArray() };
     blank = picture(new ImageData(1, 1)); land = null; built = null; pics = { of: null, list: [], all: null }; skins.clear();
@@ -113,14 +113,18 @@ const scene = (() => {
       if (r >= 0) for (let c = 0, k = r * w; c < w; c++, k++) if (z[k] & 1) z[k] = Math.round(V[c] / C[c]) << 1 | 1;
     }
   }
-  function loadLand() { // the ground in halves, quarters... Every step keeps the highest value, so no ridge gets lost. The lowest bit of a value marks coarse terrain
+  function loadLand() { // the ground in halves, quarters... Every step keeps the highest value, so no ridge gets lost. With coarse terrain in it, the lowest bit of a value marks that; without, the terrain is used as it is, and not kept a second time
     for (const l of land?.levels || []) gl.deleteTexture(l.tex);
-    const { w, h, src } = G, lift = G.dems.map(d => Math.round(d.add / G.step)), rough = G.dems.map(d => d.res >= 10 ? 1 : 0), z = new Uint16Array(w * h), levels = [{ w, h, z, cell: G.cell }];
-    for (let k = 0; k < z.length; k++) if (G.z[k]) z[k] = Math.max(2, G.z[k] - lift[src[k]] & ~1) | rough[src[k]];
+    const { w, h, src } = G, lift = G.dems.map(d => Math.round(d.add / G.step)), rough = G.dems.map(d => d.res >= 10 ? 1 : 0), marks = rough.includes(1) || lift.some(Boolean), z = marks ? new Uint16Array(w * h) : G.z, levels = [{ w, h, z, cell: G.cell }];
+    if (marks) for (let k = 0; k < z.length; k++) if (G.z[k]) z[k] = Math.max(2, G.z[k] - lift[src[k]] & ~1) | rough[src[k]];
     if (rough.includes(1)) soften(z, w, h, Math.round(Math.max(...G.dems.filter(d => d.res >= 10).map(d => d.res)) / G.cell));
     for (let p = levels[0]; Math.max(p.w, p.h) > 128; p = levels[levels.length - 1]) {
-      const W = p.w + 1 >> 1, H = p.h + 1 >> 1, a = new Uint16Array(W * H);
-      for (let r = 0, q = 0; r < H; r++) { const down = 2 * r + 1 < p.h ? p.w : 0; for (let c = 0, k = 2 * r * p.w; c < W; c++, k += 2, q++) { const right = 2 * c + 1 < p.w ? 1 : 0; a[q] = Math.max(p.z[k], p.z[k + right], p.z[k + down], p.z[k + down + right]); } }
+      const W = p.w + 1 >> 1, H = p.h + 1 >> 1, a = new Uint16Array(W * H), { w, z } = p;
+      for (let r = 0, q = 0; r < H; r++) { // of two by two cells, the highest; at the edge there may be only one or two
+        let k = 2 * r * w, d = k + (2 * r + 1 < p.h ? w : 0);
+        for (const end = k + (w & ~1); k < end; k += 2, d += 2, q++) { const m = z[k] > z[k + 1] ? z[k] : z[k + 1], n = z[d] > z[d + 1] ? z[d] : z[d + 1]; a[q] = m > n ? m : n; }
+        if (w & 1) a[q++] = Math.max(z[k], z[d]);
+      }
       levels.push({ w: W, h: H, z: a, cell: p.cell * 2 });
     }
     const top = levels[levels.length - 1].z.reduce((a, b) => Math.max(a, b), 0);
@@ -132,7 +136,7 @@ const scene = (() => {
       }
       if (l !== levels[0]) l.z = null;
     }
-    land = { of: G, levels, first: levels.findIndex(l => l.tex), top: G.base + (top >> 1) * 2 * G.step };
+    land = { of: G, levels, marks: +marks, first: levels.findIndex(l => l.tex), top: G.base + (top >> 1) * 2 * G.step };
   }
   function groundAt(x, y) { // height of the drawn ground; null without data
     const { w, h, z, cell } = land.levels[0], c = Math.floor(x / cell), r = Math.floor(-y / cell), q = c < 0 || r < 0 || c >= w || r >= h ? 0 : z[r * w + c];
@@ -175,7 +179,7 @@ const scene = (() => {
   function skinOf(r, strong) {
     const key = `${r.h},${strong}`, old = skins.get(r.block);
     if (old?.key === key && old.t === r.t) return old;
-    const { X, Y, w, h } = r.t, k = Math.max(1, Math.min(8, Math.floor((strong ? 1024 : 512) / Math.max(w, h)))), c = new OffscreenCanvas(w * k, h * k), g = c.getContext('2d');
+    const { X, Y, w, h } = r.t, k = Math.max(1, Math.min(8, Math.floor((strong ? 1024 : 256) / Math.max(w, h)))), c = new OffscreenCanvas(w * k, h * k), g = c.getContext('2d');
     for (const ring of r.block.polys.flat()) ring.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo']((x - X) / G.cell * k, (Y - y) / G.cell * k));
     g.fillStyle = strong ? 'rgba(20,110,200,.42)' : 'rgba(20,110,200,.24)'; g.fill('evenodd');
     if (r.near) { g.clip('evenodd'); g.imageSmoothingEnabled = false; r.red ||= redLayer(r); for (const how of ['destination-out', 'source-over']) { g.globalCompositeOperation = how; g.drawImage(r.red, 0, 0, w * k, h * k); } }
@@ -191,7 +195,7 @@ const scene = (() => {
     for (const [b, s] of skins) if (!rows.some(r => r.block === b)) { gl.deleteTexture(s.tex); skins.delete(b); }
     for (const r of rows) {
       if (page.hides?.(r.block) && r.block !== lead()) continue;
-      const strong = r.block === lead(), bold = strong || !!page.also?.().includes(r.block), from = walls.length / 7;
+      const strong = r.block === lead() && !r.plain, bold = r.block === lead() || !!page.also?.().includes(r.block), from = walls.length / 7;
       for (const ring of r.block.polys.flat()) {
         path(ring.map(p => place(p, r.h)), bold ? '#0b4f94' : '#3d78b0', bold ? 3 : 1.8);
         for (let i = 1; i < ring.length; i++) { // the wall from the block's edge down to the ground, or up to it in red where the ground is higher
@@ -277,7 +281,7 @@ const scene = (() => {
     const N = mesh.cells;
     const sheets = showPhoto ? [...pics.list.slice(0, 2), ...(pics.list.length < 2 ? [null] : []), ...(pics.list.length < 1 ? [null] : []), pics.all] : [];
     [0, 1, 2].forEach(i => { gl.activeTexture(gl.TEXTURE1 + i); gl.bindTexture(gl.TEXTURE_2D, sheets[i]?.tex || blank); gl.uniform1i(g[`T${i}`], 1 + i); gl.uniform4fv(g[`B${i}`], sheets[i]?.tex ? sheets[i].box : [0, 0, 0, 0]); });
-    gl.activeTexture(gl.TEXTURE0); gl.uniform1i(g.Z, 0); gl.uniform1f(g.base, G.base); gl.uniform3fv(g.sky, SKY); gl.uniform1f(g.haze, Math.max(4000, cam.dist * 2.5)); gl.uniform1f(g.photo, showPhoto && photos.some(p => !p.off) ? 1 : 0); gl.bindVertexArray(mesh.vao);
+    gl.activeTexture(gl.TEXTURE0); gl.uniform1i(g.Z, 0); gl.uniform1f(g.base, G.base); gl.uniform1ui(g.marks, land.marks); gl.uniform3fv(g.sky, SKY); gl.uniform1f(g.haze, Math.max(4000, cam.dist * 2.5)); gl.uniform1f(g.photo, showPhoto && photos.some(p => !p.off) ? 1 : 0); gl.bindVertexArray(mesh.vao);
     for (let i = Math.max(land.first, Math.min(land.levels.length - 1, Math.floor(Math.log2(cam.dist / N / 3.6)))); i < land.levels.length; i++) {
       const l = land.levels[i], s = l.cell, a = Math.round(cam.x / s) - N / 2, b = Math.round(-cam.y / s) - N / 2;
       gl.bindTexture(gl.TEXTURE_2D, l.tex); gl.uniform2i(g.first, a, b); gl.uniform4f(g.size, s, N, 6 * s + 4, 2 * G.step); gl.uniform4fv(g.hole, hole);
@@ -317,7 +321,7 @@ const scene = (() => {
       write(place(t, up), `RTH altitude ${home.climb} m`, 10);
       mark(top, 5, '#fff', '#111'); write(top, `Highest on the way ${h.toFixed(0)} m`, 10);
     }
-    if (r?.near) { const p = place(r.t.at, r.h); mark(p, 8, null, '#fff', 5); mark(p, 8, null, '#c0151b'); write(p, 'Worst spot', 14); }
+    if (r?.near && r.t.at) { const p = place(r.t.at, r.h); mark(p, 8, null, '#fff', 5); mark(p, 8, null, '#c0151b'); write(p, 'Worst spot', 14); }
     for (const s of takeoffs()) { if (s.list.every(b => page.hides?.(b) && b !== lead())) continue; const p = onGround(s.at), see1 = clearTo(v, p); mark(p, s.list.includes(lead()) ? 7 : 5, see1 ? '#111' : 'rgba(17,17,17,.35)'); if (see1 || s.list.includes(lead())) write(p, takeoffName(s), -18); }
     for (const b of rows) if (b !== r && !page.hides?.(b.block)) write(place(middle(b.block), b.h), b.block.name, 4);
     for (const p of points) { if (page.hides?.(p) && page.target?.() !== p) continue; const at = onGround(p.at), s = see(v, at); if (!s || s[2] > 5000 && page.target?.() !== p || s[0] < 0 || s[0] > v.W || s[1] < 0 || s[1] > v.H || page.target?.() !== p && !clearTo(v, at)) continue; const big = page.target?.() === p; dot(s[0], s[1], big ? 9 : 4.5, p.mark ? '#d81b7a' : '#ffe14d', p.mark ? '#fff' : '#111', big ? 3 : 1.5); if (big || s[2] < 2500) write(at, p.name, big ? 15 : 9, big ? 16 : 12, big); }

@@ -27,10 +27,12 @@ function phoneHeight(c, at) {
 const phoneEh = () => me.alt === null ? null : me.alt + (seaLevel ? geoidAt(...me.at) ?? 0 : 0); // the phone's own ellipsoidal height
 
 let compass = false, asked = false, turned = false; // turned: the compass has given a direction
+let faced = null;                 // the direction that is on the screen
 function face(h) { // a little smoothing, the short way round
   heading = heading === null ? h : (heading + (((h - heading) % 360 + 540) % 360 - 180) * 0.35 + 360) % 360;
-  if (headUp && me) { view.r = -heading * RAD; [view.x, view.y] = me.at; }
-  draw(); turnDial();
+  if (faced !== null && Math.abs(((heading - faced) % 360 + 540) % 360 - 180) < 2) return; // a hand is never quite still, and nobody sees two degrees. Every picture takes power
+  faced = heading; turnDial();
+  if (headUp && me && !scene.on) { view.r = -heading * RAD; [view.x, view.y] = me.at; draw(); } else placeMe();
 }
 let headUp = false;               // the map turns with the phone, so what lies ahead is at the top
 function setHeadUp(on) { headUp = on; $('gps').innerHTML = icon(on ? 'ahead' : 'me'); $('gps').setAttribute('aria-label', on ? 'The map turns with the phone. Tap for north at the top' : 'My location'); }
@@ -45,8 +47,8 @@ function startCompass() {
   compass = true;
   let last = 0;
   addEventListener('ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation', e => {
-    const h = facing(e);
-    if (h === null || !me || Date.now() - last < 60) return;
+    if (!me || Date.now() - last < 60) return;
+    const h = facing(e); if (h === null) return;
     last = Date.now(); turned = true; face((h + (screen.orientation?.angle || 0) + 360) % 360);
   });
 }
@@ -67,26 +69,31 @@ const dial = () => `<button type="button" class="dial" data-dial aria-label="${d
 function startGps() {
   if (!isSecureContext || !navigator.geolocation) { gpsNote = 'Location does not work this way. Open the app from its https address or its icon.'; return show(); }
   gpsNote = 'Finding your location. Without a network the first fix can take a few minutes.';
-  startCompass(); turned = false;
-  watchId = navigator.geolocation.watchPosition(p => {
-    const c = p.coords, first = !me;
-    adopt(c.longitude, c.latitude);
-    const at = proj.fromLonLat(c.longitude, c.latitude);
-    me = { at, acc: c.accuracy, alt: phoneHeight(c, at), altAcc: c.altitudeAccuracy, time: p.timestamp }; gpsNote = '';
-    if (!turned && Number.isFinite(c.heading) && c.speed > 0.7) heading = c.heading; // no compass: while walking, the way you go
-    if (first && (wanted || inMap(me.at))) toMe();
-    if (follow) [view.x, view.y] = me.at;
-    show(); draw();
-  }, e => {
-    gpsNote = e.code !== 1 ? 'No location yet. Check that Location is switched on, and move to an open place.' : `Location is not allowed. Allow it for ${apple ? 'this app under Settings, Privacy & Security, Location Services' : 'this site in the browser settings'}, then tap the arrow on the map again.`;
-    if (e.code === 1) stopGps();
-    show();
-  }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  startCompass(); turned = false; watch(); show();
+}
+const watch = () => { watchId = navigator.geolocation.watchPosition(found, lost, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 }); };
+document.addEventListener('visibilitychange', () => { if (watchId === null) return; navigator.geolocation.clearWatch(watchId); if (!document.hidden) watch(); }); // the satellites take power, so only while somebody looks
+function found(p) { // where the phone is, about once a second
+  const c = p.coords, first = !me;
+  adopt(c.longitude, c.latitude);
+  const at = proj.fromLonLat(c.longitude, c.latitude);
+  me = { at, acc: c.accuracy, alt: phoneHeight(c, at), altAcc: c.altitudeAccuracy, time: p.timestamp }; gpsNote = '';
+  if (!turned && Number.isFinite(c.heading) && c.speed > 0.7) heading = c.heading; // no compass: while walking, the way you go
+  if (first && (wanted || inMap(me.at))) toMe();
+  show(true);
+  if (first || hasMoved()) { if (follow) [view.x, view.y] = me.at; draw(); } else placeMe();
+}
+function lost(e) {
+  gpsNote = e.code !== 1 ? 'No location yet. Check that Location is switched on, and move to an open place.' : `Location is not allowed. Allow it for ${apple ? 'this app under Settings, Privacy & Security, Location Services' : 'this site in the browser settings'}, then tap the arrow on the map again.`;
+  if (e.code === 1) stopGps();
   show();
 }
+let shownMe = null;               // where the map shows me: {at, acc, in: the blocks around me}
+const blocksAt = at => blocks.filter(b => contains(b, at)).map(b => b.name).join();
+const hasMoved = () => !shownMe || pixels(shownMe.at, me.at) >= 1 || Math.abs(shownMe.acc - me.acc) * view.s / dpr() >= 2 || shownMe.in !== blocksAt(me.at); // enough to be seen. A phone that lies still wanders by a few decimetres all the time
 let wanted = false;               // the location button was pressed, so the map goes there even when it is far from the blocks
 function toMe() { if (!me) return false; if (page.solid) { fitBox(grow([...me.at, ...me.at], 120)); return true; } follow = true; view.s = Math.max(view.s, canvas.width / 500); [view.x, view.y] = me.at; draw(); return true; } // the map around the phone
-function stopGps() { if (headUp) { setHeadUp(false); turnTo(0); } if (watchId !== null) navigator.geolocation.clearWatch(watchId); watchId = null; me = null; follow = false; heading = null; recent = []; draw(); }
+function stopGps() { if (headUp) { setHeadUp(false); turnTo(0); } if (watchId !== null) navigator.geolocation.clearWatch(watchId); watchId = null; me = null; follow = false; heading = faced = shownMe = null; recent = []; draw(); }
 
 // ---------- heights and controller ----------
 
@@ -114,17 +121,21 @@ function showHere() { // only ever about where I stand
 const flyable = () => blocks.filter(b => b.h !== undefined);
 function showFlight() {
   flightNow = null;
-  const list = flyable(), there = !!chosen && (!me || startAt === 'place'), p = there ? chosen : me;
+  const list = flyable(), there = !!chosen && (!me || startAt === 'place'), p = there ? chosen : me, spotNow = there ? chosen : 'me';
+  if (list.length && p) {
+    if (heightOf !== spotNow) { heightOf = spotNow; source = there ? 'dem' : 'gps'; } // the phone only measures where it is
+    if (!list.includes(picked)) { // it stands out on the map, whatever tab is open
+      const start = list.filter(b => b.takeoff).map(b => ({ b, ...bearing(p.at, b.takeoff), off: contains(b, p.at) ? 0 : toEdge(b, p.at).dist })).sort((a, b) => a.dist - b.dist || a.off - b.off)[0]; // several blocks can share a takeoff point: then the one you are in
+      picked = (start?.dist < 100 && start.b) || list.find(b => contains(b, p.at)) || [...list].sort((a, b) => toEdge(a, p.at).dist - toEdge(b, p.at).dist)[0];
+    }
+  }
+  if (card || $('p-fly').hidden) return; // the numbers only while they can be seen
   $('rc').hidden = !list.length || !p; $('nofly').hidden = !$('rc').hidden;
   if (!$('nofly').hidden) $('nofly').textContent = !list.length ? 'The numbers for the controller come with the field package from the planner.' : gpsNote || 'Tap the arrow on the map, or tap the place where the drone takes off.';
   if ($('rc').hidden) return;
   put($('startat'), `<div class="f">Take off from</div>${me && chosen ? `<div class="seg" role="group" aria-label="Take off from">${btn('Current location', `data-from="me" aria-pressed="${!there}"`)}${btn(esc(chosen.name), `data-from="place" aria-pressed="${there}"`)}</div>` : `<strong>${there ? esc(chosen.name) : 'Current location'}</strong>`}`);
-  const spotNow = there ? chosen : 'me';
-  if (heightOf !== spotNow) { heightOf = spotNow; source = there ? 'dem' : 'gps'; } // the phone only measures where it is
   const n = geoidAt(...p.at), dem = demEh(p.at), kept = there ? chosen.eh ?? chosen.p?.mark?.high ?? null : null, own = kept ?? (me ? phoneEh() : null), gap = own === null || dem === null ? null : own - dem;
   put($('height'), takeoffHeight(there, dem, own, gap, n, kept));
-  const start = list.filter(b => b.takeoff).map(b => ({ b, ...bearing(p.at, b.takeoff), off: contains(b, p.at) ? 0 : toEdge(b, p.at).dist })).sort((a, b) => a.dist - b.dist || a.off - b.off)[0]; // several blocks can share a takeoff point: then the one you are in
-  if (!list.includes(picked)) picked = (start?.dist < 100 && start.b) || list.find(b => contains(b, p.at)) || [...list].sort((a, b) => toEdge(a, p.at).dist - toEdge(b, p.at).dist)[0];
   const names = list.map(b => `${b.group || ''}\t${b.name}`).join('\n');
   if ($('block').dataset.names !== names) { $('block').dataset.names = names; const pick = l => l.map(b => `<option value="${list.indexOf(b)}">${esc(b.name)}</option>`).join(''), g = blockGroups(list); $('block').innerHTML = g ? g.map(g => `<optgroup label="${esc(g.label)}">${pick(g.list)}</optgroup>`).join('') : pick(list); }
   if (document.activeElement !== $('block')) $('block').value = list.indexOf(picked);
@@ -443,15 +454,20 @@ function setCard(on) {
   card = on; document.body.classList.toggle('paged', on); $('cardhead').hidden = $('p-place').hidden = !on; $('tabs').hidden = $('adder').hidden = on;
   $('scroll').scrollTop = on ? 0 : listTop;
 }
-page.tab = name => { setCard(false); if (name === 'calc') bringPlace(); };
+page.tab = name => { setCard(false); if (name === 'calc') bringPlace(); show(); };
 
 let sortedFrom = null;
 const bare = () => upright.matches ? !sheet.now : document.body.classList.contains('full'); // the panel is put away
-function show() {
+const seen = id => !card && !$(id).hidden && (!bare() || !!pull?.on); // this tab is on the screen
+let listsFrom = null;             // where I stood when the lists were written
+function show(tick) { // tick: nothing but a new position, about every second
   $('gps').setAttribute('aria-pressed', follow);
   if (me && (!sortedFrom || bearing(me.at, sortedFrom).dist > 30)) { sortedFrom = me.at; points = [...points].sort((a, b) => bearing(me.at, a.at).dist - bearing(me.at, b.at).dist); } // only after walking 30 m, or the list would jump under a finger
-  $('solid').hidden = !canPlan();
-  showHere(); showFlight(); $('kmz').hidden = !flightNow || !canPlan(); $('kmz').textContent = `Save ${flightNow?.b.drone === 'p4' ? 'KML' : 'KMZ'} for the controller`; showFuel(); if (scene.on) freshRows(); showList(); showBlocks(); showPlace(); showTune(); showShape(); showCalc(); showChip(); showData();
+  $('solid').hidden = !canPlan(); if (card && !chosen && !zone) setCard(false);
+  showFlight(); if (!card && !$('p-fly').hidden) { $('kmz').hidden = !flightNow || !canPlan(); $('kmz').textContent = `Save ${flightNow?.b.drone === 'p4' ? 'KML' : 'KMZ'} for the controller`; showFuel(); } if (scene.on) freshRows();
+  if (seen('p-here')) { showHere(); showData(); } if (seen('p-calc')) showCalc(); // the other tabs are written when they are opened
+  if (tick !== true || !listsFrom || span(listsFrom, me.at) >= 2) { listsFrom = me && me.at; if (seen('p-find')) showList(); if (seen('p-area')) showBlocks(); } // long lists, in which less than 2 m is only the unrest of the GPS
+  if (card) showPlace(); showTune(); showShape(); showChip();
   if (chosen && bare() && !moving) readout(chosen.at); else $('readout').hidden = true; // the panel says the same
 }
 const asPlace = p => ({ at: p.at, name: p.name, eh: p.eh, p });
@@ -510,7 +526,25 @@ function drawCross(x, y, u) {
   const r = 22 * u; dot(x, y, 8, '#d81b7a', '#fff', 3);
   for (const [w, c] of [[5, '#fff'], [2.5, '#111']]) { ctx.beginPath(); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(x + a * r * 0.55, y + b * r * 0.55); ctx.lineTo(x + a * r * 1.5, y + b * r * 1.5); } ctx.lineWidth = w * u; ctx.strokeStyle = c; ctx.stroke(); }
 }
+function drawMe(g, x, y, u, a) { // the blue dot. a: where the phone points, clockwise from the top of the picture; null when nobody knows
+  if (a !== null) { // the blue beam is where the phone points, fading out
+    const R = 64 * u, fade = g.createRadialGradient(x, y, 6 * u, x, y, R); a -= Math.PI / 2;
+    fade.addColorStop(0, 'rgba(26,115,232,.85)'); fade.addColorStop(1, 'rgba(26,115,232,0)');
+    g.beginPath(); g.moveTo(x, y); g.arc(x, y, R, a - 0.52, a + 0.52); g.closePath(); g.fillStyle = fade; g.fill();
+    g.beginPath(); for (const [d, w] of [[19, 0], [11, 0.55], [11, -0.55]]) g.lineTo(x + Math.cos(a + w) * d * u, y + Math.sin(a + w) * d * u); // and a small tip on the dot, to be seen on any ground
+    g.closePath(); g.fillStyle = '#1a73e8'; g.strokeStyle = '#fff'; g.lineWidth = 1.5 * u; g.fill(); g.stroke();
+  }
+  g.beginPath(); g.arc(x, y, 8 * u, 0, 7); g.fillStyle = '#1a73e8'; g.fill(); g.lineWidth = 3 * u; g.strokeStyle = '#fff'; g.stroke();
+}
+let mineOf = '';                  // what the small picture of me was drawn for
+function placeMe() { // the dot and its beam are a small picture of their own on top of the map. When the phone turns, only that is turned: the map need not be drawn again 16 times a second
+  const c = $('mine'), on = !!me && !scene.on && !moving, [x, y] = on ? scr(me.at) : [0, 0], u = dpr(), key = `${u} ${heading !== null}`;
+  c.hidden = !on || x < -70 * u || y < -70 * u || x > canvas.width + 70 * u || y > canvas.height + 70 * u; if (c.hidden) return;
+  if (key !== mineOf) { mineOf = key; c.width = c.height = 136 * u; drawMe(c.getContext('2d'), 68 * u, 68 * u, u, heading === null ? null : 0); }
+  const turn = heading === null ? 0 : heading + view.r / RAD; c.style.transform = `translate(${(x / u).toFixed(2)}px,${(y / u).toFixed(2)}px) rotate(${turn.toFixed(1)}deg)`;
+}
 page.paint = u => {
+  if (me) shownMe = { at: me.at, acc: me.acc, in: blocksAt(me.at) }; placeMe();
   if (scene.on) { showPhoto = layers.find(([k]) => k === 'photo')[1]; $('north').hidden = true; scene.paint(u); if (moving) drawCross(canvas.width / 2, canvas.height / 2, u); return; }
   const inside = me ? blocks.filter(b => contains(b, me.at) && !page.hides(b)) : [];
   drawBase();
@@ -520,17 +554,7 @@ page.paint = u => {
   if (conv && !card && !$('p-calc').hidden) { spot(conv.at, 7, '#fff', '#111'); const [x, y] = scr(conv.at); label(conv.name, x, y - 13 * u); }
   drawPoints(chosen?.p);
   if (chosen && !chosen.p) { spot(chosen.at, 7, '#fff', '#111'); const [x, y] = scr(chosen.at); label(chosen.name, x, y - 13 * u); }
-  if (me) {
-    spot(me.at, me.acc * view.s / u, 'rgba(26,115,232,.18)', 'rgba(26,115,232,.6)', 1);
-    if (heading !== null) { // the blue beam is where the phone points, fading out
-      const [x, y] = scr(me.at), a = (heading - 90) * RAD + view.r, R = 64 * u, g = ctx.createRadialGradient(x, y, 6 * u, x, y, R);
-      g.addColorStop(0, 'rgba(26,115,232,.85)'); g.addColorStop(1, 'rgba(26,115,232,0)');
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, R, a - 0.52, a + 0.52); ctx.closePath(); ctx.fillStyle = g; ctx.fill();
-      ctx.beginPath(); for (const [d, w] of [[19, 0], [11, 0.55], [11, -0.55]]) ctx.lineTo(x + Math.cos(a + w) * d * u, y + Math.sin(a + w) * d * u); // and a small tip on the dot, to be seen on any ground
-      ctx.closePath(); ctx.fillStyle = '#1a73e8'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * u; ctx.fill(); ctx.stroke();
-    }
-    spot(me.at, 8, '#1a73e8', '#fff', 3);
-  }
+  if (me) { spot(me.at, me.acc * view.s / u, 'rgba(26,115,232,.18)', 'rgba(26,115,232,.6)', 1); if (moving) drawMe(ctx, ...scr(me.at), u, heading === null ? null : heading * RAD + view.r); } // while a point is moved, its cross lies on top of me
   if (menuFor?.here) spot(menuFor.at, 8, '#fff', '#111', 3);
   if (moving) {
     const at = [view.x, view.y]; dashed(moving.p.at, at); drawCross(...scr(at), u);
@@ -573,7 +597,7 @@ addEventListener('online', draw);
 const upright = matchMedia('(orientation:portrait)'), sheet = { open: 0.58, now: 0.58 }; // now: share of the screen; 0 is only the tabs
 const low = () => $('grip').offsetHeight + $('panel').querySelector('header').offsetHeight + (parseFloat(getComputedStyle($('panel')).paddingBottom) || 0) - 14; // the panel reaches 14 px over the map
 function setSheet(px, glide) { document.body.classList.toggle('glide', !!glide); document.body.style.setProperty('--sheet', `${Math.round(px)}px`); }
-function snap(share) { sheet.now = share; setSheet(share ? innerHeight * share : low(), true); document.body.classList.toggle('low', !share); $('scroll').inert = !share; if (chosen) { show(); draw(); } }
+function snap(share) { const up = share && !sheet.now; sheet.now = share; setSheet(share ? innerHeight * share : low(), true); document.body.classList.toggle('low', !share); $('scroll').inert = !share; if (chosen || up) show(); if (chosen) draw(); }
 let pull = null;
 $('panel').addEventListener('touchstart', e => { pull = !upright.matches || e.touches.length > 1 ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY, h: sheet.now ? innerHeight * sheet.now : low(), body: !!e.target.closest('#scroll'), on: false, last: [] }; }, { passive: true });
 $('panel').addEventListener('touchmove', e => {
@@ -582,7 +606,7 @@ $('panel').addEventListener('touchmove', e => {
   if (!pull.on) { // in the text a pull only counts from its very top, downwards; anything else scrolls
     if (Math.abs(dy) < 14 && Math.abs(f.clientX - pull.x) < 14) return; // a finger that taps slips a little
     if (Math.abs(f.clientX - pull.x) > Math.abs(dy) || pull.body && (dy < 0 || $('scroll').scrollTop > 0)) { pull = null; return; }
-    pull.on = true; pull.y = f.clientY;
+    pull.on = true; pull.y = f.clientY; if (!sheet.now) show(); // what comes into sight
   }
   if (e.cancelable) e.preventDefault();
   pull.last.push([f.clientY, e.timeStamp]); if (pull.last.length > 5) pull.last.shift();
@@ -632,7 +656,7 @@ async function takeNow(list) {
       if (await isPack(f)) {
         const buf = await f.arrayBuffer(), before = proj, head = await openPack(buf);
         reproject(before); await bringBack(); usePack(head); added = true;
-        await store.set('field:pack', buf).catch(() => problems.push('This phone has no room to keep the package. Free some space and add it again'));
+        await store.set('field:pack', buf).catch(() => problems.push('This phone has no room to keep the package. Free some space and add it again')); keepLand(buf);
       } else if (/\.tiff?$/i.test(f.name)) problems.push(`${f.name}: open GeoTIFFs in the planner on a computer, then add its field package here`);
       else other.push(f);
     } catch (e) { problems.push(`${f.name}: ${e.message}`); }
@@ -642,14 +666,15 @@ async function takeNow(list) {
   if (other.length && !r.blocks.length && !r.points.length && !problems.length) problems.push('Nothing to use in these files');
   const merge = (a, b) => [...a.filter(o => o.mark || !b.some(n => n.name === o.name || n.file === o.file)), ...b];
   if (canPlan()) for (const b of r.blocks) try { settle(b); } catch (e) { problems.push(`${b.name}: ${e.message}`); }
-  blocks = merge(blocks, r.blocks); points = merge(points, r.points); sortedFrom = null; if (chosen && !points.includes(chosen.p)) choose(null);
+  blocks = merge(blocks, r.blocks); points = merge(points, r.points); sortedFrom = null; if (r.points.length) problems.push(...pointCheck(r.points)); if (chosen && !points.includes(chosen.p)) choose(null);
   await keep();
   showLayers(); say(problems, '', remarks.map(esc).join('<br>')); show(); if (!added || !me || !inMap(me.at) || !toMe()) fit(r.blocks.length ? r.blocks : null);
 }
+const keepLand = buf => setTimeout(() => { const land = landOf(buf); if (land) store.set('field:land', land).catch(() => {}); }, 1500); // unpacked, so that the app opens in a fraction of the time. Without room for it, it is unpacked every time
 async function wipe() { // the marks stay: they were made here, and each has its own Delete
   if (moving) endMove(false); dropEdit(); flat(); await bringBack();
   opts = null; zone = null; G = null; GEO = null; photos = []; blocks = []; points = points.filter(p => p.mark); picked = chosen = null; setConv(null); startAt = 'me'; packed = false; hidden.clear(); keepGroups(); problems = []; anchor = null; shadeOf = '';
-  await store.set('field:pack', undefined); await store.set('field:extra', undefined);
+  for (const k of ['pack', 'land', 'extra']) await store.set(`field:${k}`, undefined);
   say([]); show(); draw();
 }
 
@@ -788,11 +813,10 @@ async function keepOffline() { // the first time it is opened from the home scre
 
 (async () => {
   if (!window.DecompressionStream) return say(['This phone is too old for the app. Update its system and browser']);
-  await loadEgm(EGM96);
+  const [[was, areas, buf, extra, land]] = await Promise.all([Promise.all(['edits', 'zones', 'pack', 'extra', 'land'].map(k => store.get(`field:${k}`))), loadEgm(EGM96)]); // the geoid comes before anything else: without it, EH and OH would look the same
   try {
-    edits = await store.get('field:edits') || {}; zones = await store.get('field:zones') || {};
-    const buf = await store.get('field:pack'), extra = await store.get('field:extra');
-    if (buf) usePack(await openPack(buf));
+    edits = was || {}; zones = areas || {};
+    if (buf) { usePack(await openPack(buf, land)); if (G && G.z !== land?.z) keepLand(buf); }
     if (extra) { const from = crsFrom(extra.crs), go = p => sameCrs(from, proj) ? p : proj.fromLonLat(...from.toLonLat(...p)); if (!buf) proj = from; if (!anchor && extra.blocks[0]) anchor = proj.toLonLat(...extra.blocks[0][1][0][0][0]); blocks.push(...extra.blocks.map(([name, polys, file, more]) => ({ ...makeBlock(name, polys, from), ...more, file }))); points.push(...extra.points.map(p => ({ ...p, at: go(p.at) }))); }
   } catch (e) { problems.push(`The saved files could not be opened: ${e.message}`); }
   try { const marks = await store.get('field:marks') || []; if (marks.length) adopt(...marks[0].lonlat); points.push(...marks.map(({ lonlat, ...p }) => ({ ...p, at: proj.fromLonLat(...lonlat) }))); } catch (e) { problems.push(`The marks could not be opened: ${e.message}`); }

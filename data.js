@@ -24,6 +24,7 @@ const crsKey = c => c && { epsg: c.epsg ?? 0, own: c.epsg && crsOf(c.epsg) ? nul
 const crsFrom = k => k && crsOf(k.epsg, k.own);
 const good = (t, l) => { const none = t.nodata, zero = l.kind === 3; return v => v === v && v !== none && v > -450 && v < 6000 && !(zero && v === 0); }; // many float DEMs mark holes with a plain 0
 
+const saysKind = name => { const has = k => new RegExp(`(^|[^a-z])${k}([^a-z]|$)`, 'i').test(name); return /EH[\W_]*(2|to)[\W_]*OH/i.test(name) ? 'oh' : has('EH') === has('OH') ? '' : has('EH') ? 'eh' : 'oh'; }; // what the name of a DEM says about its heights; '' when it says nothing, or both. EH2OH: they were turned into OH
 async function identify(file, want) { // {file, t, crs, use: 'dem' | 'photo' | 'geoid', ...}. want: what the user says it is; followed when the values allow it
   const t = await openTiff(file), l = t.levels[0], crs = t.geographic ? null : crsOf(t.epsg, t.own), cell = t.res[0] * (t.geographic ? 111320 : 1);
   if (!t.geographic && !crs) throw new Error(`The map projection EPSG:${t.epsg} is not supported. Save it again in UTM or TWD97 (EPSG:3826)`);
@@ -36,7 +37,7 @@ async function identify(file, want) { // {file, t, crs, use: 'dem' | 'photo' | '
   if (want === 'dem' && l.bands === 1) use = 'dem';
   if (use === 'dem' && (cell > 250 || want === 'geoid') && await small()) use = 'geoid';
   if (use === 'dem' && cell > 50) throw new Error(`Its cells of ${cell.toFixed(0)} m are too coarse to check the distance from the ground. Use a DEM with cells of 30 m or less`);
-  return { file, name: file.name.replace(/\.tiff?$/i, ''), t, crs, use, cell, res: +cell.toPrecision(3), made: file.lastModified || 0, kind: use === 'dem' && /(^|[^a-z])EH([^a-z]|$)/i.test(file.name) ? 'eh' : 'oh' };
+  return { file, name: file.name.replace(/\.tiff?$/i, ''), t, crs, use, cell, res: +cell.toPrecision(3), made: file.lastModified || 0, kind: use === 'dem' && saysKind(file.name) === 'eh' ? 'eh' : 'oh' };
 }
 
 function outline(d) { // the file's edge in project coordinates: [west, south, east, north]
@@ -176,7 +177,7 @@ function compose(layers, around) { // all layers on top of each other, without t
       if (!z[q]) { z[q] = v + up; src[q] = i; } else if (!(++tick & 511)) noteGap(gaps, dems[i], dems[src[q]], (v - z[q]) * STEP + dems[src[q]].add, [x0 + (c + dc) * CELL, y1 - (r + dr) * CELL]);
     }
   }
-  return { x0, y1, w, h, cell: CELL, base: BASE, step: STEP, z, src, dems, odd: oddPairs(gaps) };
+  return { x0, y1, w, h, cell: CELL, base: BASE, step: STEP, z, src, dems, odd: oddPairs(gaps), met: [...gaps.values()].filter(g => g.list.length >= 30).map(g => [g.low.name, g.up.name]) }; // met: pairs that have enough ground in common to be compared
 }
 function split(g) { // the other way round: finished terrain from a package becomes layers. Each holds only what was on top
   const n = g.dems.length, box = g.dems.map(() => [Infinity, Infinity, -1, -1]);
@@ -313,11 +314,17 @@ async function makePack({ title, titles, box, blocks, points, clear, options }) 
   return new Blob([MAGIC, new Uint32Array([json.length]), json, ...parts], { type: 'application/octet-stream' });
 }
 const isPack = async f => new TextDecoder().decode(await f.slice(0, 8).arrayBuffer()) === MAGIC;
-async function openPack(buf) { // sets projection, terrain, geoid and photo, and returns the rest of the header
+function packKey(buf) { // tells one package from another: its length, and a sum over its head and every 997th byte behind that
+  const u = new Uint8Array(buf), n = 12 + new Uint32Array(buf.slice(8, 12))[0]; let sum = 0x811c9dc5;
+  for (let k = 8; k < u.length; k += k < n ? 1 : 997) sum = Math.imul(sum ^ u[k], 0x01000193);
+  return `${u.length} ${sum >>> 0}`;
+}
+const landOf = buf => G && { of: packKey(buf), z: G.z, src: G.src }; // the terrain of the package that is open, unpacked, to be kept beside it: unpacking is the long part of opening one
+async function openPack(buf, land) { // sets projection, terrain, geoid and photo, and returns the rest of the header. land: from landOf(); used only when it belongs to this very package
   const n = new Uint32Array(buf.slice(8, 12))[0], head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 12, n))), at = 12 + n, part = ([o, len]) => new Uint8Array(buf, at + o, len);
   proj = crsFrom(head.crs);
   G = null; GEO = null; photos = [];
-  if (head.terrain) { const t = head.terrain; G = { ...t, z: unfoldGrid(await inflate(part(t.z)), t.w, t.h), src: await inflate(part(t.src)) }; }
+  if (head.terrain) { const t = head.terrain, n = t.w * t.h, known = land?.z?.length === n && land.src?.length === n && land.of === packKey(buf); G = { ...t, z: known ? land.z : unfoldGrid(await inflate(part(t.z)), t.w, t.h), src: known ? land.src : await inflate(part(t.src)) }; }
   if (head.geoid) { const g = head.geoid; GEO = { ...g, crs: crsFrom(g.crs), z: Float32Array.from(unfoldGrid(await inflate(part(g.z)), g.w, g.h), v => v ? g.lo + (v - 1) / 1000 : NaN) }; }
   const pic = p => new Blob([part(p)]); photos = [head.photo, ...head.photos || []].filter(Boolean).map(h => ({ ...h, all: h.all && [...h.all.slice(0, 4), pic(h.all[4])], levels: h.levels.map(l => ({ ...l, tiles: l.tiles.map(([x, y, p]) => [x, y, pic(p)]) })) }));
   setAnchor();
