@@ -71,13 +71,15 @@ function startGps() {
   gpsNote = 'Finding your location. Without a network the first fix can take a few minutes.';
   startCompass(); turned = false; watch(); show();
 }
-const watch = () => { watchId = navigator.geolocation.watchPosition(found, lost, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 }); };
+let askedAt = 0, rightTime = false; // askedAt: when the phone was asked last. rightTime: the times on the positions go by the clock of this phone
+const watch = () => { askedAt = Date.now(); watchId = navigator.geolocation.watchPosition(found, lost, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 }); };
 document.addEventListener('visibilitychange', () => { if (watchId === null) return; navigator.geolocation.clearWatch(watchId); if (!document.hidden) watch(); }); // the satellites take power, so only while somebody looks
 function found(p) { // where the phone is, about once a second
   const c = p.coords, first = !me;
   adopt(c.longitude, c.latitude);
-  const at = proj.fromLonLat(c.longitude, c.latitude);
-  me = { at, acc: c.accuracy, alt: phoneHeight(c, at), altAcc: c.altitudeAccuracy, time: p.timestamp }; gpsNote = '';
+  const at = proj.fromLonLat(c.longitude, c.latitude), got = Date.now(), age = got - p.timestamp; if (Math.abs(age) < 5000) rightTime = true;
+  me = { at, acc: c.accuracy, alt: phoneHeight(c, at), altAcc: c.altitudeAccuracy, time: p.timestamp, got, old: rightTime && age > 1e4 }; gpsNote = ''; // old: measured some time ago, and only handed out now
+  if (draft?.live) better();
   if (!turned && Number.isFinite(c.heading) && c.speed > 0.7) heading = c.heading; // no compass: while walking, the way you go
   if (first && (wanted || inMap(me.at))) toMe();
   show(true);
@@ -86,6 +88,7 @@ function found(p) { // where the phone is, about once a second
 function lost(e) {
   gpsNote = e.code !== 1 ? 'No location yet. Check that Location is switched on, and move to an open place.' : `Location is not allowed. Allow it for ${apple ? 'this app under Settings, Privacy & Security, Location Services' : 'this site in the browser settings'}, then tap the arrow on the map again.`;
   if (e.code === 1) stopGps();
+  if (draft?.live && !me) { if (e.code === 1) draft.busy = draft.go = false; showForm(); }
   show();
 }
 let shownMe = null;               // where the map shows me: {at, acc, in: the blocks around me}
@@ -199,7 +202,7 @@ function gcpGroups(list) { // the same for the points, in the order of their fir
   for (const g of pointGroups(list.filter(p => !fixed.includes(groupId(p))).map(p => ({ name: firstName(p), group: p.group })))) all.set(`p:${g.key}`, { id: `p:${g.key}`, label: g.label, list: [] });
   for (const p of list) { const id = groupId(p); if (!all.has(id)) all.set(id, { id, label: labels.get(id), list: [] }); all.get(id).list.push(p); }
   const at = new Map(list.map((p, i) => [p, i])), out = [...all.values()]; if (out.length < 2 && !isNamed(out[0]?.id)) return null;
-  return me || orderNow() !== 'near' ? out.sort((a, b) => at.get(a.list[0]) - at.get(b.list[0])) : out.sort((a, b) => fixed.indexOf(a.id) - fixed.indexOf(b.id));
+  return me || ORDERS[orderNow()][0] !== 'Distance' ? out.sort((a, b) => at.get(a.list[0]) - at.get(b.list[0])) : out.sort((a, b) => fixed.indexOf(a.id) - fixed.indexOf(b.id));
 }
 const allShut = groups => !!groups && groups.every(g => folded.has(g.id)); // then only the names of the groups are left, and the head has nothing else to say
 function foldGroup(id) { if (folded.has(id)) folded.delete(id); else folded.add(id); keepGroups(); show(); }
@@ -252,16 +255,17 @@ function lines(el, list, tell, groups) { // the lines of a list; tell: item → 
   put(el, groups ? groups.map(g => { const shut = folded.has(g.id), off = hidden.has(g.id); return `<div class="grp${off ? ' off' : ''}" data-g="${esc(g.id)}"><button type="button" class="fold" aria-expanded="${!shut}"><b>${esc(g.label)}</b><span>${g.list.length}</span></button><label class="see"><input type="checkbox" data-see${off ? '' : ' checked'} aria-label="Show ${esc(g.label)} on the map"></label></div>${shut ? '' : `<div class="in">${g.list.map(p => line(p, at.get(p))).join('')}</div>`}`; }).join('') : list.map(line).join(''));
 }
 let onlyMarks = false;             // the list shows my marks only
-const ORDERS = { near: ['Nearest first', 'Distance', '▲'], new: ['Newest first', 'Saved', '▼'], old: ['Oldest first', 'Saved', '▲'], name: ['By name', 'Point', '▲'] }; // the orders of the list: name, and the head that carries the sign
+const ORDERS = { near: ['Distance', '▲', 'far'], far: ['Distance', '▼', 'near'], new: ['Saved', '▼', 'old'], old: ['Saved', '▲', 'new'], name: ['Point', '▲', 'last'], last: ['Point', '▼', 'name'] }; // the orders of the list: the head that stands for it, its sign, and the other way round
 const order = { all: 'near', marks: 'new' }; // all points and my marks each keep their own
 try { const o = JSON.parse(localStorage.getItem('uav-order')); for (const k in order) if (ORDERS[o?.[k]]) order[k] = o[k]; } catch { /* nothing kept yet */ }
-const orderNow = () => order[onlyMarks ? 'marks' : 'all'], savedAt = p => p.mark?.time ?? p.edited ?? null; // savedAt: when I made a mark, or changed a planned point
+const orderKey = () => onlyMarks ? 'marks' : 'all', orderNow = () => order[orderKey()], savedAt = p => p.mark?.time ?? p.edited ?? null; // savedAt: when I made a mark, or changed a planned point
 function inOrder(list) { // `points` itself is kept with the nearest first
-  const by = orderNow(), way = by === 'new' ? -1 : 1; if (by === 'near') return list;
-  return [...list].sort(by === 'name' ? byName : (a, b) => (savedAt(a) === null) - (savedAt(b) === null) || way * (savedAt(a) - savedAt(b)) || byName(a, b)); // planned points have no time, so they come last
+  const by = orderNow(), way = by === 'new' || by === 'last' ? -1 : 1, head = ORDERS[by][0]; if (head === 'Distance') return by === 'far' && me ? [...list].reverse() : list;
+  return [...list].sort(head === 'Point' ? (a, b) => way * byName(a, b) : (a, b) => (savedAt(a) === null) - (savedAt(b) === null) || way * (savedAt(a) - savedAt(b)) || byName(a, b)); // planned points have no time, so they come last
 }
-function openOrders() {
-  const r = $('order').getBoundingClientRect(); $('menu').innerHTML = `<strong>Order</strong>${Object.entries(ORDERS).map(([k, [text]]) => btn(`${k === orderNow() ? icon('check') : '<span class="i"></span>'}${text}`, `role="menuitemradio" aria-checked="${k === orderNow()}" data-order="${k}"`)).join('')}`; putMenu(r.right, r.bottom - 10);
+function sortBy(head) { // a tap on a head. On the one that counts already: the other way round
+  const [now, , other] = ORDERS[orderNow()]; order[orderKey()] = now === head ? other : { Point: 'name', Distance: 'near', Saved: 'new' }[head];
+  try { localStorage.setItem('uav-order', JSON.stringify(order)); } catch { /* private window */ } showList();
 }
 let typed = null;                  // the place that the coordinates in the search box stand for
 function showList() {
@@ -272,9 +276,9 @@ function showList() {
   const list = typed ? [typed] : found, where = at => esc(blocks.filter(b => contains(b, at)).map(b => b.name).join(', ') || 'none');
   $('plist').hidden = !list.length; $('none').hidden = !!list.length;
   $('none').textContent = q ? 'No point has this name. For a place, type latitude and longitude, or E and N.' : 'No points yet. Add files with +, or type coordinates.';
-  const groups = q || onlyMarks ? null : gcpGroups(list), shut = allShut(groups), by = orderNow(), timed = by === 'new' || by === 'old', [, column, sign] = ORDERS[by], head = text => text === column ? `${text} ${sign}` : text; // what was searched for is never put away
-  put($('phead'), !list.length ? '' : shut ? heads('Point') : heads(head('Point'), me ? head('Distance') : `${esc(proj.name)} E, N`, timed ? head('Saved') : me ? 'Direction' : 'Block'));
-  lines($('plist'), list, p => { const d = me && bearing(me.at, p.at); return [p.name, noteOf(p), d ? distText(d.dist) : metres(p.at, 0), timed ? savedAt(p) ? when(savedAt(p)) : '' : d ? d.text : where(p.at), chosen && chosen.p === p]; }, groups);
+  const groups = q || onlyMarks ? null : gcpGroups(list), shut = allShut(groups), timed = list.some(savedAt), [column, sign] = ORDERS[orderNow()], head = text => btn(`${text}${text === column ? ` ${sign}` : ''}`, `data-head="${text}" aria-pressed="${text === column}" aria-label="Sort by ${text === 'Saved' ? 'the time it was saved' : text === 'Point' ? 'name' : 'distance'}"`); // what was searched for is never put away. timed: there are marks, so the third column has their time, and the direction stands with the distance
+  put($('phead'), typed || !list.length ? '' : shut ? heads(head('Point')) : heads(head('Point'), me ? head('Distance') : `${esc(proj.name)} E, N`, timed ? head('Saved') : me ? 'Direction' : 'Block'));
+  lines($('plist'), list, p => { const d = me && bearing(me.at, p.at); return [p.name, noteOf(p), d ? `${distText(d.dist)}${timed ? ` ${d.text}` : ''}` : metres(p.at, 0), timed ? savedAt(p) ? when(savedAt(p)) : '' : d ? d.text : where(p.at), chosen && chosen.p === p]; }, groups);
 }
 function showCalc() { // conv is what was typed here; it has nothing to do with what is selected on the map
   const at = conv?.at, dem = at ? demEh(at) : null, n = at ? geoidAt(...at) : null, eh = $('eh').value.trim() === '' ? null : Number($('eh').value), gap = eh === null || dem === null ? 0 : Math.abs(eh - dem), lost = !at && $('cq').value.trim() && $('hits').hidden;
@@ -343,11 +347,24 @@ function planned(list) { // the points of a package, with what was changed here
 }
 const bringBack = () => { for (const e of Object.values(edits)) delete e.gone; for (const z of Object.values(zones)) delete z.gone; undo = null; keepZones(); return keepEdits(); }; // with a package that is added again, deleted points are there again
 
-let draft = null;                  // what the form is about: {p: the point to edit} or {place, mine, from: 'me' or 'place'}
-function record() { // the pin on the map: the place that was tapped, or else where I stand
-  const place = chosen && !chosen.p ? chosen : null, high = me && phoneEh(), by = me && chosen?.p && !chosen.p.mark && bearing(me.at, chosen.at).dist < Math.max(15, me.acc);
-  if (!me && !place) { if (watchId === null) { wanted = true; startGps(); } return news(watchId === null ? gpsNote : 'No location yet. Wait for the blue dot, or tap a place on the map first.'); }
-  openForm({ place, mine: me && { at: [...me.at], late: (Date.now() - me.time) / 1000, mark: { time: me.time, acc: me.acc, ...(high === null ? {} : { high }) } }, from: place ? 'place' : 'me', note: by ? `At ${chosen.name}` : '' });
+let draft = null;                  // what the form is about: {p: the point to edit} or {place, mine, from: 'me' or 'place'}. live: the phone measures while the form is open. busy: a new position is on its way. fresh: it is there. go: Save was pressed meanwhile. since: when the pin was pressed
+function record() { // the pin on the map: the place that was tapped, or else where I stand, which is measured now
+  const place = chosen && !chosen.p ? chosen : null, by = me && chosen?.p && !chosen.p.mark && bearing(me.at, chosen.at).dist < Math.max(15, me.acc);
+  if (watchId === null && !place) { wanted = true; startGps(); if (watchId === null) return news(gpsNote); }
+  const live = watchId !== null; openForm({ place, mine: live && me ? mineNow() : null, live, since: Date.now(), from: place ? 'place' : 'me', note: by ? `At ${chosen.name}` : '' });
+  if (live) measure();
+}
+function mineNow() { const high = phoneEh(); return { at: [...me.at], got: me.got, mark: { time: me.time, acc: me.acc, ...(high === null ? {} : { high }) } }; }
+function measure() { // a phone that lies still sends no positions, so the last one grows old. It measures again when it is asked anew
+  const d = draft; if (me && !me.old && Date.now() - me.got < 3000) { d.fresh = true; return; } // it comes every second anyway
+  d.busy = true; clearTimeout(d.timer); d.timer = setTimeout(() => { if (draft === d) { d.busy = d.go = false; showForm(); } }, 15e3); // after that the old one is shown, with its age. A new one still takes its place
+  if (Date.now() - askedAt > 5000) { navigator.geolocation.clearWatch(watchId); watch(); }
+  showForm();
+}
+function better() { // while the form is open: the first new position counts, and after that a more exact one, unless I have walked away
+  const d = draft, was = d.mine; if (me.old || me.time === was?.mark.time || d.fresh && (me.acc >= was.mark.acc || span(me.at, was.at) > was.mark.acc + me.acc)) return;
+  d.mine = mineNow(); d.fresh = true; d.busy = false; clearTimeout(d.timer);
+  const go = d.go; d.go = false; showForm(); if (go) saveForm();
 }
 function openForm(d) {
   draft = d; shutMenu(); $('fnote').parentElement.hidden = $('fwhere').hidden = !!d.g;
@@ -357,10 +374,10 @@ function openForm(d) {
   showForm(); $('form').showModal(); $('ftitle').focus(); // the keyboard waits until a box is tapped
 }
 function showForm() {
-  const { p, place, mine, from } = draft, at = p ? p.at || middle(p) : from === 'me' ? mine.at : place.at, late = !p && from === 'me' ? mine.late : 0;
-  $('ffrom').hidden = !place || !mine; if (place) $('ffrom').lastElementChild.textContent = place.name;
+  const { p, place, mine, from, live, busy, go, since } = draft, here = !p && from === 'me', none = here && (busy || !mine), at = none ? null : p ? p.at || middle(p) : here ? mine.at : place.at, late = here && mine ? (since - (rightTime ? mine.mark.time : mine.got)) / 1000 : 0, err = here && !none ? ` ±${mine.mark.acc.toFixed(0)}&nbsp;m` : '', two = !!place && !!live; // two: there is a choice
+  $('ffrom').hidden = !two; if (place) $('ffrom').lastElementChild.textContent = place.name; $('fsave').disabled = !!go; $('fsave').textContent = go ? 'Measuring…' : 'Save';
   for (const b of $('ffrom').children) b.setAttribute('aria-pressed', b.dataset.from === from);
-  $('fwhere').innerHTML = `${p || place && mine ? '' : `<strong>${from === 'me' ? 'Current location' : esc(place.name)}</strong> `}${p?.polys ? areaText(p.ha) : latLon(at, place?.eh === undefined ? 7 : 9)}${place?.eh === undefined ? '' : `<br>EH ${place.eh.toFixed(3)} m, OH ${(place.eh - (geoidAt(...at) ?? 0)).toFixed(3)} m`}${!p && from === 'me' ? ` ±${mine.mark.acc.toFixed(0)}&nbsp;m` : ''}${late > 30 ? `<br><span class="bad">The phone gave this position ${late > 90 ? `${Math.round(late / 60)} minutes` : `${Math.round(late)} seconds`} ago.</span>` : ''}`;
+  $('fwhere').innerHTML = `${p || two ? '' : here ? `<strong>Current location</strong>${err}<br>` : `<strong>${esc(place.name)}</strong> `}${none ? busy ? 'Measuring…' : `<span class="bad">${esc(gpsNote || 'No position yet. Move to an open place.')}</span>` : p?.polys ? areaText(p.ha) : latLon(at, here || place?.eh === undefined ? 7 : 9)}${here || place?.eh === undefined ? '' : `<br>EH ${place.eh.toFixed(3)} m, OH ${(place.eh - (geoidAt(...at) ?? 0)).toFixed(3)} m`}${two ? err : ''}${!none && late > 30 ? `<br><span class="bad">The phone gave this position ${late > 90 ? `${Math.round(late / 60)} minutes` : `${Math.round(late)} seconds`} ago.</span>` : ''}`;
 }
 function shutForm() { draft = null; if ($('form').open) $('form').close(); }
 function saveForm() {
@@ -368,6 +385,7 @@ function saveForm() {
   const { p: old, place, mine, from } = draft, name = $('fname').value.replace(/[,;\s"]+/g, ' ').trim(), note = $('fnote').value.trim(); // a comma would break the shared table
   if (!name) return $('fname').focus();
   if (draft.g) { renameGroup(draft.g, name); shutForm(); show(); return draw(); }
+  if (!old && from === 'me' && (draft.busy || !mine)) { draft.go = true; if (!draft.busy) measure(); return showForm(); } // it is saved as soon as the position is there
   if (old) {
     const edited = name === old.name && note === (noteOf(old) || '') ? editedAt(old) : Date.now();
     old.name = name; if (old.mark) Object.assign(old.mark, { note, edited }); else Object.assign(old, { note, edited });
@@ -714,7 +732,7 @@ $('chip').addEventListener('click', e => { const b = e.target.closest('button');
 $('startat').addEventListener('click', e => { const b = e.target.closest('[data-from]'); if (b) { startAt = b.dataset.from; show(); } }); // the height follows: the phone's own where I stand, the DEM elsewhere
 $('cardhead').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) { if (upright.matches && !sheet.now) snap(0.58); } else if ('drop' in b.dataset) choose(null); else if ('save' in b.dataset) endEdit(true); else if ('cancel' in b.dataset) endEdit(false); else if ('pen' in b.dataset) { if (chosen?.p) openForm({ p: chosen.p }); else if (zone) editBlock(zone); } else if (chosen?.p || zone) { const r = b.getBoundingClientRect(); openMenu(chosen?.p || zone, r.right, r.bottom - 10, true); } });
 $('which').addEventListener('click', e => { const b = e.target.closest('[data-which]'); if (b) { onlyMarks = b.dataset.which === 'marks'; showList(); } });
-$('shareall').addEventListener('click', shareMarks); $('order').addEventListener('click', openOrders);
+$('shareall').addEventListener('click', shareMarks); $('phead').addEventListener('click', e => { const b = e.target.closest('[data-head]'); if (b) sortBy(b.dataset.head); });
 $('cq').addEventListener('focus', () => { untold = !conv; if (upright.matches) snap(0.88); }); $('cq').addEventListener('input', typeCalc);
 $('cq').addEventListener('keydown', e => { if (e.key !== 'Enter') return; const all = $('hits').hidden ? [] : $('hits').children; if (!conv && all.length === 1) all[0].click(); else $('cq').blur(); });
 $('hits').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) setConv(asPlace(offered[b.dataset.i])); });
@@ -800,11 +818,11 @@ canvas.addEventListener('pointermove', e => { if (holdAt && Math.hypot(e.clientX
 for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, endHold);
 canvas.addEventListener('contextmenu', e => { e.preventDefault(); const p = e.pointerType === 'mouse' && !moving && !shaping && thingAt(under(e)); if (p) openMenu(p, e.clientX, e.clientY, false, under(e)); });
 
-$('menu').addEventListener('click', e => { const o = e.target.closest('[data-order]')?.dataset.order; if (o) { order[onlyMarks ? 'marks' : 'all'] = o; try { localStorage.setItem('uav-order', JSON.stringify(order)); } catch { /* private window */ } shutMenu(); $('scroll').scrollTop = 0; return showList(); } const b = e.target.closest('[data-do],[data-to]'), p = menuFor; if (!b || !p) return; const at = menuAt; shutMenu(); if (b.dataset.to !== undefined) return regroup([p], b.dataset.to); actsOf(p)[b.dataset.do][2](p, at); });
+$('menu').addEventListener('click', e => { const b = e.target.closest('[data-do],[data-to]'), p = menuFor; if (!b || !p) return; const at = menuAt; shutMenu(); if (b.dataset.to !== undefined) return regroup([p], b.dataset.to); actsOf(p)[b.dataset.do][2](p, at); });
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#menu')) shutMenu(); }, true);
 addEventListener('keydown', e => { if (e.key === 'Escape') shutMenu(); });
 $('rec').addEventListener('click', record);
-$('ffrom').addEventListener('click', e => { const b = e.target.closest('[data-from]'); if (b && draft) { draft.from = b.dataset.from; showForm(); } });
+$('ffrom').addEventListener('click', e => { const b = e.target.closest('[data-from]'); if (b && draft) { draft.from = b.dataset.from; draft.go = false; showForm(); } });
 $('fsave').addEventListener('click', saveForm); $('fcancel').addEventListener('click', shutForm); $('form').addEventListener('close', () => { draft = null; });
 $('fname').addEventListener('focus', () => $('fname').select());
 for (const id of ['fname', 'fnote']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $(id).blur(); });
